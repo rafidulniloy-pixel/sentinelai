@@ -53,7 +53,18 @@ export default function NavBar() {
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
             <path d="M3 12h4l3-8 4 16 3-8h4" />
           </svg>
-          Live
+                  Live
+        </button>
+
+        <button
+          className={`navlink ${pathname === "/integrity" ? "on" : ""}`}
+          onClick={() => router.push("/integrity")}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+            <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L12 5" />
+            <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19" />
+          </svg>
+          Integrity
         </button>
       </div>
 

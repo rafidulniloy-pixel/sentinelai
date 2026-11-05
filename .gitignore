@@ -30,3 +30,6 @@ data/
 uploads/
 *.db*.backup
 *.pcap_ISCX.csv
+
+eval/events.jsonl
+eval/results/

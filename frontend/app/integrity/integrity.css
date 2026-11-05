@@ -1,0 +1,472 @@
+/* ============================================================
+   SentinelAI — Evidence Integrity
+
+   The page is a chain, so the layout is a chain: one continuous
+   spine with records hanging off it. Verification is something
+   you watch travel up the spine, not a spinner.
+
+   Gold is reserved for seals and used nowhere else in the app,
+   so a seal always reads as a different kind of object.
+
+   All classes are prefixed .ig- so globals.css is untouched.
+   Background stays transparent for CircuitBackground.
+   ============================================================ */
+
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap");
+
+.ig {
+  --void: rgba(7, 11, 22, 0.55);
+  --panel: rgba(13, 21, 40, 0.55);
+  --hair: rgba(99, 116, 173, 0.16);
+  --hair-lit: rgba(129, 140, 248, 0.34);
+
+  --ink: #e8eefc;
+  --ink-dim: #8e9fbe;
+  --ink-faint: #5d6c88;
+
+  --spine: #6366f1;
+  --spine-lit: #a78bfa;
+
+  --jade: #2dd4a7;
+  --rose: #f43f5e;
+  --gold: #e0a94a;
+
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 104px 28px 72px;
+  color: var(--ink);
+}
+
+/* ============================================================ masthead */
+
+.ig-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: 44px;
+}
+
+.ig-title {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+
+.ig-lede {
+  margin: 8px 0 0;
+  max-width: 54ch;
+  font-size: 0.93rem;
+  line-height: 1.6;
+  color: var(--ink-dim);
+}
+
+.ig-tools { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.ig-btn {
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 500;
+  padding: 10px 18px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid var(--hair);
+  background: transparent;
+  color: var(--ink-dim);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+  white-space: nowrap;
+}
+
+.ig-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--hair-lit);
+  background: rgba(99, 102, 241, 0.07);
+}
+
+.ig-btn:disabled { opacity: 0.4; cursor: default; }
+
+.ig-btn:focus-visible {
+  outline: 2px solid var(--spine-lit);
+  outline-offset: 2px;
+}
+
+.ig-btn--go {
+  color: #0a0f1d;
+  font-weight: 600;
+  border-color: transparent;
+  background: linear-gradient(135deg, #818cf8, #a78bfa);
+}
+
+.ig-btn--go:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: linear-gradient(135deg, #818cf8, #a78bfa);
+}
+
+/* ============================================================= verdict */
+
+.ig-verdict { margin-bottom: 52px; }
+
+.ig-word {
+  margin: 0;
+  font-size: clamp(3.2rem, 11vw, 6rem);
+  font-weight: 700;
+  line-height: 0.92;
+  letter-spacing: -0.045em;
+  color: var(--verdict);
+  transition: color 0.4s;
+}
+
+.ig-verdict--ok { --verdict: var(--jade); }
+.ig-verdict--bad { --verdict: var(--rose); }
+.ig-verdict--idle { --verdict: var(--ink-faint); }
+
+.ig-word small {
+  display: block;
+  margin-top: 14px;
+  font-size: 0.95rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.6;
+  color: var(--ink-dim);
+  max-width: 56ch;
+}
+
+.ig-word small b { color: var(--ink); font-weight: 600; }
+
+/* the live counter that replaces the word while checking */
+.ig-counting {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+/* instrument readout, hairline-divided — deliberately not cards */
+.ig-readout {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 36px;
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+
+.ig-cell {
+  flex: 1 1 150px;
+  padding: 16px 22px 16px 0;
+  border-right: 1px solid var(--hair);
+}
+
+.ig-cell:last-child { border-right: 0; }
+
+.ig-cell-v {
+  display: block;
+  font-family: var(--mono);
+  font-size: 1.45rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: #fff;
+  word-break: break-all;
+}
+
+.ig-cell-k {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.78rem;
+  color: var(--ink-faint);
+}
+
+/* ================================================================ seal */
+
+.ig-seal {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 16px 18px;
+  padding: 18px 22px;
+  margin-bottom: 48px;
+  border-radius: 4px;
+  background:
+    linear-gradient(rgba(224, 169, 74, 0.05), rgba(224, 169, 74, 0.05)),
+    var(--void);
+  border: 1px solid rgba(224, 169, 74, 0.26);
+  border-left: 3px solid var(--gold);
+}
+
+.ig-seal-wax {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: #1a1206;
+  background: radial-gradient(circle at 35% 30%, #f0c878, var(--gold) 60%, #a8782c);
+}
+
+.ig-seal-main { min-width: 0; }
+
+.ig-seal-v {
+  font-family: var(--mono);
+  font-size: 1.1rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--gold);
+  word-break: break-all;
+}
+
+.ig-seal-sub {
+  margin-top: 4px;
+  font-size: 0.82rem;
+  color: var(--ink-faint);
+}
+
+.ig-seal-why {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-top: 15px;
+  border-top: 1px solid rgba(224, 169, 74, 0.18);
+  font-size: 0.86rem;
+  line-height: 1.65;
+  color: var(--ink-dim);
+  max-width: 76ch;
+}
+
+.ig-seal-why b { color: var(--gold); font-weight: 600; }
+
+/* =============================================================== chain */
+
+.ig-chain-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin-bottom: 4px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ig-chain-head span { font-size: 0.82rem; font-weight: 400; color: var(--ink-faint); }
+
+.ig-chain {
+  position: relative;
+  padding-left: 34px;
+}
+
+/* the spine: one continuous line, not borders on cards */
+.ig-chain::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 14px;
+  bottom: 14px;
+  width: 2px;
+  background: linear-gradient(
+    var(--spine-lit),
+    var(--spine) 18%,
+    rgba(99, 102, 241, 0.3)
+  );
+}
+
+/* when a break is found, everything older than it is dead */
+.ig-chain--bad::before {
+  background: linear-gradient(
+    var(--spine),
+    var(--spine) var(--break-at, 40%),
+    var(--rose) var(--break-at, 40%),
+    rgba(244, 63, 94, 0.3)
+  );
+}
+
+.ig-rec {
+  position: relative;
+  padding: 15px 0 17px;
+  border-bottom: 1px solid var(--hair);
+}
+
+.ig-rec:last-child { border-bottom: 0; }
+
+/* the node sitting on the spine */
+.ig-rec::before {
+  content: "";
+  position: absolute;
+  left: -32px;
+  top: 21px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #0b1020;
+  border: 2px solid var(--spine);
+  transition: background 0.25s, border-color 0.25s, box-shadow 0.25s;
+}
+
+/* --- the verification sweep: the one orchestrated moment --- */
+.ig-chain--checking .ig-rec::before {
+  animation: igPass 0.5s ease-out both;
+  animation-delay: calc(var(--i, 0) * 55ms);
+}
+
+@keyframes igPass {
+  0% { background: #0b1020; }
+  35% {
+    background: var(--jade);
+    border-color: var(--jade);
+    box-shadow: 0 0 0 5px rgba(45, 212, 167, 0.22);
+  }
+  100% { background: #0b1020; }
+}
+
+.ig-rec--checked::before { border-color: var(--jade); }
+
+/* declared after --checked so a seal keeps its gold node once verified */
+.ig-rec--seal::before {
+  border-color: var(--gold);
+  background: var(--gold);
+  box-shadow: 0 0 0 4px rgba(224, 169, 74, 0.16);
+}
+
+.ig-rec--severed::before {
+  border-color: var(--rose);
+  background: var(--rose);
+  box-shadow: 0 0 0 5px rgba(244, 63, 94, 0.2);
+}
+
+/* everything older than a break cannot be trusted */
+.ig-rec--doubt { opacity: 0.4; }
+
+.ig-rec-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+
+.ig-seq {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.ig-what { font-size: 0.95rem; color: var(--ink); }
+
+.ig-tag {
+  font-size: 0.72rem;
+  padding: 2px 8px;
+  border-radius: 3px;
+  color: var(--ink-faint);
+  border: 1px solid var(--hair);
+}
+
+.ig-tag--seal { color: var(--gold); border-color: rgba(224, 169, 74, 0.35); }
+.ig-tag--run { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.3); }
+
+.ig-when { margin-left: auto; font-size: 0.8rem; color: var(--ink-faint); }
+
+/* the link itself: previous fingerprint flowing into this one */
+.ig-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--ink-faint);
+}
+
+.ig-link b { font-weight: 400; color: #7e8db0; }
+.ig-link i { font-style: normal; color: var(--spine-lit); }
+.ig-link em { font-style: normal; color: var(--ink-faint); opacity: 0.6; }
+
+/* genesis terminator */
+.ig-genesis {
+  position: relative;
+  padding: 16px 0 0;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  color: var(--ink-faint);
+}
+
+.ig-genesis::before {
+  content: "";
+  position: absolute;
+  left: -34px;
+  top: 21px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px dashed rgba(99, 116, 173, 0.45);
+}
+
+/* =============================================================== break */
+
+.ig-break {
+  margin-top: 26px;
+  padding: 18px 22px;
+  border-radius: 4px;
+  background: rgba(244, 63, 94, 0.07);
+  border: 1px solid rgba(244, 63, 94, 0.28);
+  border-left: 3px solid var(--rose);
+  max-width: 78ch;
+}
+
+.ig-break-h {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #fff;
+  margin-bottom: 8px;
+}
+
+.ig-break p { margin: 0 0 6px; font-size: 0.89rem; line-height: 1.65; color: #fbc4cc; }
+.ig-break p:last-child { margin-bottom: 0; }
+.ig-break code { font-family: var(--mono); font-size: 0.83rem; color: #fda4af; }
+
+/* ============================================================== states */
+
+.ig-note {
+  margin-bottom: 26px;
+  padding: 12px 18px;
+  border-radius: 4px;
+  font-size: 0.88rem;
+  border-left: 3px solid var(--jade);
+  background: rgba(45, 212, 167, 0.07);
+  color: #8ef0cc;
+}
+
+.ig-note--bad {
+  border-left-color: var(--rose);
+  background: rgba(244, 63, 94, 0.07);
+  color: #fbc4cc;
+}
+
+.ig-blank {
+  padding: 46px 0;
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+  max-width: 58ch;
+}
+
+.ig-blank p { margin: 0 0 8px; font-size: 1rem; color: var(--ink); }
+.ig-blank span { font-size: 0.9rem; line-height: 1.6; color: var(--ink-faint); }
+
+/* ============================================================== mobile */
+
+@media (max-width: 720px) {
+  .ig { padding: 90px 18px 56px; }
+  .ig-top { align-items: flex-start; }
+  .ig-cell { flex-basis: 50%; border-right: 0; padding-right: 0; }
+  .ig-when { margin-left: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ig-chain--checking .ig-rec::before { animation: none; }
+  .ig-word, .ig-rec::before { transition: none; }
+}
