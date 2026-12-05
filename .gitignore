@@ -28,8 +28,16 @@ Thumbs.db
 *.log
 data/
 uploads/
-*.db*.backup
 *.pcap_ISCX.csv
+
+# Databases (local dev only — never commit)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Backup copies of source files
+*.backup
 
 eval/events.jsonl
 eval/results/
