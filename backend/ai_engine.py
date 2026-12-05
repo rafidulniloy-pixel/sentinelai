@@ -152,6 +152,13 @@ def run_ai(db: Session):
         updated += 1
 
     # --- Flag highly anomalous IPs the rules did NOT catch -------------------
+    # Each AI-only alert is timed at that IP's FIRST log event, so it sits in
+    # the right place on an incident timeline next to the rule alerts.
+    first_seen = {}
+    for e in logs:
+        if e.source_ip not in first_seen or e.event_time < first_seen[e.source_ip]:
+            first_seen[e.source_ip] = e.event_time
+
     ai_flagged = 0
     for ip, a in anomaly.items():
         if a >= AI_ONLY_THRESHOLD and ip not in alerted_ips:
@@ -166,6 +173,7 @@ def run_ai(db: Session):
                 risk_level=_risk_level(score), risk_score=score,
                 evidence=evidence,
                 recommendation=f"Investigate {ip}: review its recent events manually.",
+                detected_at=first_seen.get(ip),
             ))
             ai_flagged += 1
 

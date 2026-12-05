@@ -201,6 +201,7 @@ def list_alerts(
             "risk_score": a.risk_score,
             "evidence": a.evidence,
             "recommendation": a.recommendation,
+            "detected_at": a.detected_at.isoformat() if a.detected_at else None,
             "explanation": explain.generate_explanation(a),
         }
         for a in alerts

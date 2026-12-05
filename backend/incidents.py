@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 import models
+from auth import get_current_user
 
 # ---------------------------------------------------------------- correlate
 #
@@ -72,7 +73,13 @@ except Exception as exc:                      # pragma: no cover
     _correlate = None
     CORRELATE_ERROR = "%s: %s" % (type(exc).__name__, exc)
 
-router = APIRouter(prefix="/incidents", tags=["incidents"])
+# Every /incidents endpoint requires a logged-in user (router-level check,
+# so new endpoints added here are protected automatically).
+router = APIRouter(
+    prefix="/incidents",
+    tags=["incidents"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 # ------------------------------------------------------------- translation

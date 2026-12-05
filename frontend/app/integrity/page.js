@@ -14,6 +14,29 @@ import "./integrity.css";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
+// Every /integrity endpoint needs the login token. This helper adds it to
+// each request. With no token, or a rejected one (401/403), it sends the user
+// back to the login page and returns a promise that never settles, so the
+// code that called it simply stops instead of showing a false "offline" error.
+function authFetch(path, options = {}) {
+  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+  if (!token) {
+    window.location.href = "/";
+    return new Promise(() => {});
+  }
+  return fetch(`${API}${path}`, {
+    ...options,
+    headers: { ...(options.headers || {}), Authorization: `Bearer ${token}` },
+  }).then((res) => {
+    if (res.status === 401 || res.status === 403) {
+      localStorage.removeItem("token");
+      window.location.href = "/";
+      return new Promise(() => {});
+    }
+    return res;
+  });
+}
+
 // How long each node takes to light up during the sweep. Keep in step with
 // the 55ms in integrity.css, or the animation and the counter drift apart.
 const STEP_MS = 55;
@@ -58,8 +81,8 @@ export default function IntegrityPage() {
   const load = useCallback(async () => {
     try {
       const [s, e] = await Promise.all([
-        fetch(`${API}/integrity/status`).then((r) => r.json()),
-        fetch(`${API}/integrity/entries?limit=25`).then((r) => r.json()),
+        authFetch("/integrity/status").then((r) => r.json()),
+        authFetch("/integrity/entries?limit=25").then((r) => r.json()),
       ]);
       setStatus(s);
       setEntries(e.entries || []);
@@ -101,7 +124,7 @@ export default function IntegrityPage() {
     const started = Date.now();
     let result = null;
     try {
-      result = await fetch(`${API}/integrity/verify`, { method: "POST" })
+      result = await authFetch("/integrity/verify", { method: "POST" })
         .then((r) => r.json());
     } catch (err) {
       clearInterval(ticker);
@@ -126,7 +149,7 @@ export default function IntegrityPage() {
     setBusy(true);
     setNote(null);
     try {
-      const r = await fetch(`${API}/integrity/sync`, { method: "POST" })
+      const r = await authFetch("/integrity/sync", { method: "POST" })
         .then((x) => x.json());
       await load();
       setNote({
@@ -146,7 +169,7 @@ export default function IntegrityPage() {
     setBusy(true);
     setNote(null);
     try {
-      const res = await fetch(`${API}/integrity/seal`, { method: "POST" });
+      const res = await authFetch("/integrity/seal", { method: "POST" });
       const r = await res.json();
       if (!res.ok) {
         setNote({ text: r.detail || "Could not publish a seal.", bad: true });

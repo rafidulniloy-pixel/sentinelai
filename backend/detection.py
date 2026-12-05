@@ -37,12 +37,21 @@ OFFHOURS_END = 5             # outside normal working time
 
 
 def _add_alert(db, attack_type, source_ip, username, risk_level, risk_score,
-               evidence, recommendation):
-    db.add(models.Alert(
+               evidence, recommendation, event_time=None):
+    """
+    event_time = when the attack STARTED, taken from the log lines themselves.
+    Stored in detected_at so incident timelines show when things happened,
+    not when someone pressed the detection button. If no time is given,
+    the database falls back to "now" (the old behaviour).
+    """
+    fields = dict(
         attack_type=attack_type, source_ip=source_ip, username=username,
         risk_level=risk_level, risk_score=risk_score,
         evidence=evidence, recommendation=recommendation,
-    ))
+    )
+    if event_time is not None:
+        fields["detected_at"] = event_time
+    db.add(models.Alert(**fields))
 
 
 # =============================================================================
@@ -63,7 +72,8 @@ def detect_brute_force(db, logs):
                 _add_alert(db, "Brute Force Attack", ip, user, "High", 92,
                     f"{len(times)} failed logins on account '{user}' from {ip} "
                     f"({BRUTE_FORCE_FAILS} within {int(span)}s)",
-                    f"Block IP {ip} and temporarily lock account '{user}'. Enable rate-limiting.")
+                    f"Block IP {ip} and temporarily lock account '{user}'. Enable rate-limiting.",
+                    event_time=times[0])
                 found += 1
                 break
     return found
@@ -86,7 +96,8 @@ def detect_credential_stuffing(db, logs):
                 _add_alert(db, "Credential Stuffing", ip, None, "High", 85,
                     f"{ip} attempted {len(users)} different accounts "
                     f"({', '.join(sorted(users))}) in {int(span)}s with varied passwords",
-                    f"Block IP {ip}. Force password reset for targeted accounts. Enable MFA.")
+                    f"Block IP {ip}. Force password reset for targeted accounts. Enable MFA.",
+                    event_time=times[0])
                 found += 1
     return found
 
@@ -108,7 +119,8 @@ def detect_password_spraying(db, logs):
                 _add_alert(db, "Password Spraying", ", ".join(sorted(ips)), None, "High", 82,
                     f"One password tried on {len(users)} accounts "
                     f"({', '.join(sorted(users))}) within {int(span)}s",
-                    "Enforce strong password policy and MFA. Block source IP(s).")
+                    "Enforce strong password policy and MFA. Block source IP(s).",
+                    event_time=times[0])
                 found += 1
     return found
 
@@ -128,7 +140,8 @@ def detect_impossible_travel(db, logs):
                 _add_alert(db, "Impossible Travel", b.source_ip, user, "High", 88,
                     f"'{user}' logged in from {a.country} then {b.country} "
                     f"only {int(gap // 60)} minutes apart",
-                    f"Suspend session, verify identity of '{user}', force password reset.")
+                    f"Suspend session, verify identity of '{user}', force password reset.",
+                    event_time=b.event_time)
                 found += 1
     return found
 
@@ -152,7 +165,8 @@ def detect_port_scan(db, logs):
                 _add_alert(db, "Port Scanning", ip, None, "Medium", 70,
                     f"{ip} probed {len(ports)} different ports in {int(span)}s "
                     f"(ports: {', '.join(str(p) for p in sorted(ports))})",
-                    f"Block IP {ip} at the firewall. Review exposed services.")
+                    f"Block IP {ip} at the firewall. Review exposed services.",
+                    event_time=times[0])
                 found += 1
     return found
 
@@ -185,7 +199,8 @@ def detect_suspicious_failed_logins(db, logs):
             _add_alert(db, "Suspicious Failed Logins", ip, user, "Medium", 45,
                 f"{len(times)} failed logins on account '{user}' from {ip} over "
                 f"{int(span)}s - below the brute-force threshold but still unusual",
-                f"Review recent activity for '{user}' and consider requiring MFA.")
+                f"Review recent activity for '{user}' and consider requiring MFA.",
+                event_time=times[0])
             found += 1
     return found
 
@@ -212,7 +227,8 @@ def detect_offhours_login(db, logs):
                 f"'{e.username}' signed in successfully at "
                 f"{e.event_time.strftime('%H:%M')} from {e.source_ip}, "
                 f"outside normal working hours",
-                f"Confirm with '{e.username}' that this access was expected.")
+                f"Confirm with '{e.username}' that this access was expected.",
+                event_time=e.event_time)
             found += 1
     return found
 

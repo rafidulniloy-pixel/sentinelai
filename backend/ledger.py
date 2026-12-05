@@ -30,8 +30,16 @@ from sqlalchemy.orm import Session
 
 from database import Base, engine, get_db
 import models
+from auth import get_current_user
 
-router = APIRouter(prefix="/integrity", tags=["integrity"])
+# Every /integrity endpoint requires a logged-in user. Putting the check on
+# the ROUTER (not on each function) means any endpoint added here later is
+# protected automatically -- secure by default.
+router = APIRouter(
+    prefix="/integrity",
+    tags=["integrity"],
+    dependencies=[Depends(get_current_user)],
+)
 
 GENESIS_HASH = "0" * 64
 
