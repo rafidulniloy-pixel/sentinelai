@@ -12,18 +12,18 @@ with a timeline is one thing to investigate, and it tells a story:
 
 The whole value of this file is turning the first into the second.
 
-Used by the evaluation (eval/score.py) and, later, by the live engine:
+Used in two places, which is deliberate:
 
     from correlate import correlate
-    incidents = correlate(alerts, events)
+    incidents = correlate(alerts, events)      # eval/score.py - labelled data
+    incidents = correlate(alerts)              # backend/incidents.py - live
 
-It is a pure function. No database, no network, no printing. Give it alerts
-and events, get incidents back. That makes it safe for two people to work on
-the project at once: nothing else in the codebase has to change.
+It is a pure function. No database, no network, no printing. Give it alerts,
+get incidents back. One copy serves the research code and the running
+product, so what we measured is what we ship.
 """
 
 import re
-from collections import defaultdict
 
 # How long two pieces of activity can be apart and still be the same
 # incident. One hour: an attacker who pauses longer than that is treated as
@@ -33,11 +33,22 @@ JOIN_SECONDS = 3600
 # How serious each detector is on its own, 0-100. Documented here so the
 # score can be explained to an analyst instead of appearing by magic.
 SEVERITY = {
+    # detectors measured on the labelled AIT dataset
     "new_source_off_hours": 30,     # someone unknown arrived
     "off_hours_access": 25,         # someone arrived at an odd time
     "web_scan": 45,                 # someone is looking for a way in
     "service_account_escalation": 85,   # a program became a person
     "sudo_after_su": 90,            # that person became root
+    # detectors in the live engine. Names are matched loosely - case,
+    # spaces and hyphens are ignored - so "Brute Force" finds "brute_force".
+    "failed_login": 20,
+    "suspicious_ip": 40,
+    "port_scan": 35,
+    "brute_force": 55,
+    "credential_stuffing": 60,
+    "impossible_travel": 70,
+    "login_success_after_failures": 80,
+    "successful_login_after_failures": 80,
 }
 DEFAULT_SEVERITY = 40
 
@@ -78,7 +89,7 @@ def build_identity_links(events):
     """
     links = []
     seen = set()
-    for e in events:
+    for e in events or []:
         if e.get("source") != "vpn":
             continue
         if not POOL_RE.search(e.get("message") or ""):
@@ -115,12 +126,6 @@ class Union:
         if ra != rb:
             self.parent[ra] = rb
 
-    def groups(self):
-        out = defaultdict(set)
-        for x in self.parent:
-            out[self.find(x)].add(x)
-        return list(out.values())
-
 
 # ------------------------------------------------------------ alert entities
 
@@ -129,12 +134,26 @@ def alert_entities(alert, events):
     """
     Everything an alert is about: addresses, usernames, machines.
 
-    Taken from the alert's own evidence rather than its wording, so a new
-    detector works with this file without anyone editing it.
+    An alert can say who it is about in two ways:
+
+      1. Directly, carrying "ips" / "users" / "hosts". The live backend works
+         this way, because its alerts come from database rows and there is no
+         event list to point into.
+
+      2. By "evidence" - positions in the events list. The evaluation works
+         this way, and we read the entities out of those events.
+
+    Supporting both is what lets one correlate.py serve the research code and
+    the running product without either having to change.
     """
+    if ("ips" in alert) or ("users" in alert) or ("hosts" in alert):
+        return (set(alert.get("ips") or ()),
+                set(alert.get("users") or ()),
+                set(alert.get("hosts") or ()))
+
     ips, users, hosts = set(), set(), set()
     for i in alert.get("evidence", []):
-        if i < 0 or i >= len(events):
+        if not isinstance(i, int) or i < 0 or i >= len(events):
             continue
         e = events[i]
         if e.get("src_ip"):
@@ -148,10 +167,24 @@ def alert_entities(alert, events):
     return ips, users, hosts
 
 
+def severity_of(name):
+    """
+    How serious one detector is.
+
+    Matched loosely, because the evaluation calls it "web_scan" while the
+    live engine calls it "Web Scan". An unknown name gets the default rather
+    than crashing - a new detector should still produce a usable incident.
+    """
+    if name in SEVERITY:
+        return SEVERITY[name]
+    key = str(name).strip().lower().replace(" ", "_").replace("-", "_")
+    return SEVERITY.get(key, DEFAULT_SEVERITY)
+
+
 # ---------------------------------------------------------------- correlate
 
 
-def correlate(alerts, events, join_seconds=JOIN_SECONDS):
+def correlate(alerts, events=None, join_seconds=JOIN_SECONDS):
     """
     Group alerts into incidents.
 
@@ -159,10 +192,13 @@ def correlate(alerts, events, join_seconds=JOIN_SECONDS):
     an address, a username or a machine, after VPN addresses have been
     resolved - and happen within join_seconds of each other.
 
+    "events" is optional. Without it, alerts must carry their own entities.
+
     Returns a list of incidents, oldest first.
     """
     if not alerts:
         return []
+    events = events or []
 
     ordered = sorted(alerts, key=lambda a: a["ts"])
 
@@ -177,20 +213,15 @@ def correlate(alerts, events, join_seconds=JOIN_SECONDS):
     facts = []
     for a in ordered:
         ips, users, hosts = alert_entities(a, events)
-        # resolve each address and name through the identity map, so the
-        # attacker's two VPN addresses collapse to one actor
+        # resolve each address and name through the identity map, so an
+        # attacker's two addresses collapse into one actor
         resolved = set()
         for ip in ips:
             resolved.add(u.find(ip))
         for name in users:
             resolved.add(u.find(name))
-        facts.append({
-            "alert": a,
-            "ips": ips,
-            "users": users,
-            "hosts": hosts,
-            "actors": resolved,
-        })
+        facts.append({"alert": a, "ips": ips, "users": users,
+                      "hosts": hosts, "actors": resolved})
 
     # join alerts that share an actor or a machine and are close in time
     incidents = []
@@ -200,11 +231,10 @@ def correlate(alerts, events, join_seconds=JOIN_SECONDS):
         for inc in incidents:
             if (a["ts"] - inc["last_seen"]).total_seconds() > join_seconds:
                 continue
-            same_actor = bool(f["actors"] & inc["_actors"])
-            same_machine = bool(f["hosts"] & inc["_hosts"])
-            same_address = bool(f["ips"] & inc["_ips"])
-            same_user = bool(f["users"] & inc["_users"])
-            if same_actor or same_address or same_user or same_machine:
+            if (f["actors"] & inc["_actors"]
+                    or f["ips"] & inc["_ips"]
+                    or f["users"] & inc["_users"]
+                    or f["hosts"] & inc["_hosts"]):
                 placed = inc
                 break
 
@@ -226,10 +256,8 @@ def correlate(alerts, events, join_seconds=JOIN_SECONDS):
         placed["_ips"] |= f["ips"]
         placed["_users"] |= f["users"]
         placed["_hosts"] |= f["hosts"]
-        if a["ts"] < placed["first_seen"]:
-            placed["first_seen"] = a["ts"]
-        if a["ts"] > placed["last_seen"]:
-            placed["last_seen"] = a["ts"]
+        placed["first_seen"] = min(placed["first_seen"], a["ts"])
+        placed["last_seen"] = max(placed["last_seen"], a["ts"])
 
     incidents = merge_incidents(incidents, join_seconds)
 
@@ -306,15 +334,13 @@ def finish(inc):
             names.append(a["detector"])
     inc["detectors"] = names
 
-    worst = max(SEVERITY.get(n, DEFAULT_SEVERITY) for n in names)
+    worst = max(severity_of(n) for n in names)
     bonus = CORROBORATION_BONUS * (len(names) - 1)
     inc["risk"] = min(100, worst + bonus)
     inc["risk_explanation"] = (
         "%d from the most serious signal (%s), plus %d for %d other rule(s) "
         "agreeing about the same actor"
-        % (worst,
-           max(names, key=lambda n: SEVERITY.get(n, DEFAULT_SEVERITY)),
-           bonus, len(names) - 1)
+        % (worst, max(names, key=severity_of), bonus, len(names) - 1)
     )
 
     if inc["risk"] >= 80:
@@ -326,10 +352,19 @@ def finish(inc):
     else:
         inc["level"] = "low"
 
-    if "sudo_after_su" in names or "service_account_escalation" in names:
+    # Title by the WORST thing that happened, not the first. An attacker who
+    # guessed a password and got in is not "being probed" - they are inside.
+    low = [str(n).lower() for n in names]
+    if any("escalat" in n or "sudo" in n or "root" in n for n in low):
         inc["title"] = "Server compromised - attacker gained administrator access"
-    elif "web_scan" in names:
-        inc["title"] = "Website being probed for weaknesses"
+    elif any("success" in n and ("fail" in n or "after" in n) for n in low):
+        inc["title"] = "Account taken over - attacker guessed a password and got in"
+    elif any("webshell" in n or "upload" in n for n in low):
+        inc["title"] = "Malicious file uploaded to the web server"
+    elif any("travel" in n for n in low):
+        inc["title"] = "Same account used from two impossible places"
+    elif any("scan" in n or "brute" in n or "stuff" in n for n in low):
+        inc["title"] = "System being probed for weaknesses"
     else:
         inc["title"] = "Unusual access"
 
@@ -344,5 +379,6 @@ def finish(inc):
     inc["hosts"] = sorted(inc.pop("_hosts"))
     inc.pop("_actors", None)
     inc["duration_seconds"] = (inc["last_seen"] - inc["first_seen"]).total_seconds()
-    inc["evidence_count"] = sum(len(a.get("evidence", [])) for a in inc["alerts"])
+    inc["evidence_count"] = sum(
+        a.get("hits", len(a.get("evidence", []))) for a in inc["alerts"])
     return inc

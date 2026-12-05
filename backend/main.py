@@ -256,3 +256,6 @@ app.include_router(live_router)
 
 from ledger import router as ledger_router
 app.include_router(ledger_router)
+
+from incidents import router as incidents_router
+app.include_router(incidents_router)
