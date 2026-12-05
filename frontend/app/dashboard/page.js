@@ -23,11 +23,23 @@ export default function Dashboard() {
 
   // --- Load alerts + log count from the backend -----------------------------
   async function loadData() {
+    // These endpoints are protected now, so each request must carry the JWT.
+    const token = localStorage.getItem("token");
+    if (!token) {
+      router.push("/");
+      return;
+    }
+    const authHeader = { Authorization: `Bearer ${token}` };
     try {
       const [aRes, cRes] = await Promise.all([
-        fetch(`${API}/alerts`),
-        fetch(`${API}/logs/count`),
+        fetch(`${API}/alerts`, { headers: authHeader }),
+        fetch(`${API}/logs/count`, { headers: authHeader }),
       ]);
+      // Token missing or expired - send the user back to log in.
+      if (aRes.status === 401 || cRes.status === 401) {
+        router.push("/");
+        return;
+      }
       setAlerts(await aRes.json());
       const c = await cRes.json();
       setLogCount(c.total_log_entries);

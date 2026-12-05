@@ -4,8 +4,8 @@ import { useRouter } from "next/navigation";
 
 export default function Home() {
   // --- Form state -----------------------------------------------------------
-  const [email, setEmail] = useState("rafi@example.com");
-  const [password, setPassword] = useState("mysecret123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [message, setMessage] = useState(null);   // success or error message
   const [loading, setLoading] = useState(false);  // true while logging in
   const router = useRouter();
@@ -93,7 +93,7 @@ export default function Home() {
             <label>Email</label>
             <div className="inp">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>
-              <input type="text" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required autoComplete="username" />
             </div>
           </div>
 
@@ -101,7 +101,7 @@ export default function Home() {
             <label>Password</label>
             <div className="inp">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
-              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" required autoComplete="current-password" />
             </div>
           </div>
 

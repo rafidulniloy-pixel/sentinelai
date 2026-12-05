@@ -149,7 +149,10 @@ def upload_logs(
 
 
 @app.get("/logs/count")
-def count_logs(db: Session = Depends(get_db)):
+def count_logs(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     """How many log entries are currently stored (used by the dashboard)."""
     return {"total_log_entries": db.query(models.LogEntry).count()}
 
@@ -177,7 +180,10 @@ def run_detection(
 # ALERTS + AI EXPLANATION  (MVP Features 4 and 5)
 # =============================================================================
 @app.get("/alerts")
-def list_alerts(db: Session = Depends(get_db)):
+def list_alerts(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     """
     Return every alert, highest risk first.
 
@@ -202,7 +208,11 @@ def list_alerts(db: Session = Depends(get_db)):
 
 
 @app.get("/alerts/{alert_id}/explain")
-def explain_alert(alert_id: int, db: Session = Depends(get_db)):
+def explain_alert(
+    alert_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     """
     Explain ONE specific alert.
 
