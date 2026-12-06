@@ -30,3 +30,8 @@ data/
 uploads/
 *.db*.backup
 *.pcap_ISCX.csv
+
+backend/pack_temp/
+backend/truth.json
+backend/alerts.json
+backend/__pycache__/

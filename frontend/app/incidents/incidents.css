@@ -1,0 +1,35 @@
+.inc-page {
+  --bg: #f7f7f5; --card: #ffffff; --ink: #1c1c1a; --muted: #6b6b66; --line: #e4e4df;
+  --high: #c62828; --medium: #b26a00; --low: #2e7d32;
+  max-width: 880px; margin: 0 auto; padding: 24px 16px 48px; color: var(--ink); background: var(--bg); min-height: 100vh;
+}
+@media (prefers-color-scheme: dark) {
+  .inc-page { --bg: #151515; --card: #1f1f1d; --ink: #ecece8; --muted: #9a9a94; --line: #34342f;
+    --high: #ef6b6b; --medium: #e0a040; --low: #6cc070; }
+}
+.inc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 20px; }
+.inc-head h1 { margin: 0 0 4px; font-size: 1.5rem; }
+.inc-head p { margin: 0; color: var(--muted); font-size: .95rem; }
+.inc-error { border: 1px solid var(--high); color: var(--high); padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; }
+.inc-empty { color: var(--muted); padding: 40px 0; text-align: center; }
+.inc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.inc-card { background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--low); border-radius: 10px; padding: 14px 16px; }
+.inc-card.medium { border-left-color: var(--medium); }
+.inc-card.high { border-left-color: var(--high); }
+.inc-top { display: flex; gap: 14px; align-items: center; }
+.inc-score { min-width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 1.15rem;
+  border: 3px solid var(--low); color: var(--low); }
+.inc-card.medium .inc-score { border-color: var(--medium); color: var(--medium); }
+.inc-card.high .inc-score { border-color: var(--high); color: var(--high); }
+.inc-types { font-weight: 600; }
+.inc-ids { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.inc-timeline { list-style: none; margin: 12px 0 0; padding: 10px 0 0; border-top: 1px dashed var(--line); display: grid; gap: 6px; }
+.inc-timeline li { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; font-size: .9rem; }
+.inc-timeline .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.inc-timeline .s { color: var(--muted); font-variant-numeric: tabular-nums; }
+.inc-timeline .demo { font-style: normal; font-size: .7rem; margin-left: 8px; border: 1px dashed var(--muted); color: var(--muted); border-radius: 4px; padding: 0 5px; }
+[lang="bn"] { font-family: "Noto Sans Bengali", "Hind Siliguri", "Kalpurush", system-ui, sans-serif; line-height: 1.6; }
+.lang-toggle { display: inline-flex; border: 1px solid var(--muted, currentColor); border-radius: 999px; overflow: hidden; flex: none; }
+.lang-toggle button { background: transparent; color: inherit; border: 0; padding: 5px 14px; cursor: pointer; font: inherit; }
+.lang-toggle button.active { background: var(--ink); color: var(--bg); }
+@media (max-width: 480px) { .inc-timeline li { grid-template-columns: 44px 1fr auto; } .inc-head { flex-direction: column; } }

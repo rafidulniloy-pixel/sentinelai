@@ -30,7 +30,8 @@ from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Optional
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Header, Request, WebSocket, WebSocketDisconnect
+from api_glue import screen_events
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -224,6 +225,7 @@ def detect_window(window: RollingWindow,
             countries[user].add(country)
             last_ip[user] = e["source_ip"]
     for user, seen in countries.items():
+
         if len(seen) >= 2:
             found.append(_alert(
                 "Impossible Travel", last_ip.get(user, "-"), user, 88,
@@ -329,6 +331,22 @@ _clients: List[WebSocket] = []
 _alert_seq = 0
 
 
+pipeline = None
+
+
+def attach(p) -> None:
+    global pipeline
+    pipeline = p
+    p.emitter = _emit
+    p.probe = lambda: {"running": True, "ws_clients": len(_clients), "queue_size": None}
+
+
+def _emit(alert: Dict[str, Any]) -> None:
+    alert["_dedup_on"] = alert.get("username") or alert.get("source_ip", "-")
+    for a in _dedup([alert]):
+        a = pipeline.process_alert(a)
+        asyncio.get_running_loop().create_task(_broadcast({"type": "alert", "alert": a}))
+
 # Attacks that silence the low-severity "Suspicious Failed Logins" for the
 # same IP.
 LOUD_ATTACKS = {"Brute Force", "Password Spraying", "Credential Stuffing"}
@@ -369,10 +387,9 @@ def _dedup(alerts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
     return out
 
-
 async def _broadcast(payload: Dict[str, Any]) -> None:
     dead: List[WebSocket] = []
-    message = json.dumps(payload)
+    message = json.dumps(payload, default=str)
     for ws in _clients:
         try:
             await ws.send_text(message)
@@ -381,7 +398,6 @@ async def _broadcast(payload: Dict[str, Any]) -> None:
     for ws in dead:
         if ws in _clients:
             _clients.remove(ws)
-
 
 # ------------------------------------------------------------------ endpoints
 
@@ -447,12 +463,12 @@ async def ws_live(websocket: WebSocket) -> None:
         if websocket in _clients:
             _clients.remove(websocket)
 
-
 @router.post("/ingest/reset")
-async def ingest_reset() -> Dict[str, str]:
-    """Clear the window between demo runs."""
+async def ingest_reset(x_ingest_key: Optional[str] = Header(None)) -> Dict[str, str]:
     global WINDOW
+    pipeline.require_key(x_ingest_key)
     WINDOW = RollingWindow()
     _last_fired.clear()
     _hit_counts.clear()
+    pipeline.reset()
     return {"status": "reset"}

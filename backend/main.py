@@ -251,5 +251,19 @@ def download_report(
         },
     )
 
-from live import router as live_router
-app.include_router(live_router)
+import asyncio
+from database import SessionLocal
+from models import Alert
+from wiring import build_pipeline
+from api_glue import install
+import live
+
+pipeline = build_pipeline(SessionLocal, Alert)
+install(app, pipeline)
+live.attach(pipeline)
+app.include_router(live.router)
+
+
+@app.on_event("startup")
+async def _start():
+    asyncio.create_task(pipeline.run_background())
