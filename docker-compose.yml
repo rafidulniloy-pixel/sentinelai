@@ -18,6 +18,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg2://sentinel:${POSTGRES_PASSWORD}@db:5432/sentinelai
       SECRET_KEY: ${SECRET_KEY}
+      INGEST_API_KEY: ${INGEST_API_KEY}
     ports:
       - "8000:8000"
     depends_on:

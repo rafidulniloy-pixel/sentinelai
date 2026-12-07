@@ -1849,9 +1849,17 @@ locally. The switch is the `DATABASE_URL` environment variable (§4.2).
 
 ### 7.5 Simulating live attacks
 
+Both `/ingest/stream` and `/ingest/reset` need the `INGEST_API_KEY` from
+`sentinelai/.env` in an `X-API-Key` header. Without it they answer `401`;
+if the server has no key configured at all they answer `503` (fail closed).
+
 ```bash
+# load the key from .env into this terminal first
+export $(grep ^INGEST_API_KEY= .env)
+
 curl -X POST http://localhost:8000/ingest/stream \
   -H "Content-Type: application/json" \
+  -H "X-API-Key: $INGEST_API_KEY" \
   -d '{"events":[
     {"source_ip":"45.148.10.92","username":"admin","event_type":"login","status":"failure"},
     {"source_ip":"45.148.10.92","username":"admin","event_type":"login","status":"failure"},
@@ -1862,7 +1870,11 @@ curl -X POST http://localhost:8000/ingest/stream \
 ```
 
 Five failures from one IP against one account within 60 s should produce one
-Brute Force alert on `/live`. Reset with `POST /ingest/reset`.
+Brute Force alert on `/live`. Reset with:
+
+```bash
+curl -X POST http://localhost:8000/ingest/reset -H "X-API-Key: $INGEST_API_KEY"
+```
 
 ### 7.6 Running the evaluation harness
 

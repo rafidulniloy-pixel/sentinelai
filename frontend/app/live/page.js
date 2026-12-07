@@ -178,11 +178,31 @@ export default function LivePage() {
         }
       }, 2500);
 
-      sock.onopen = () => { clearTimeout(bail); if (!dead) setStatus("live"); };
+      // The server only sends alerts after it has checked our login token,
+      // so the token goes out as the very first message.
+      sock.onopen = () => {
+        clearTimeout(bail);
+        const token = localStorage.getItem("token");
+        if (!token) {
+          dead = true;
+          window.location.href = "/";
+          return;
+        }
+        sock.send(JSON.stringify({ type: "auth", token }));
+      };
 
       sock.onmessage = (ev) => {
         try {
           const m = JSON.parse(ev.data);
+          if (m.type === "auth_ok" && !dead) setStatus("live");
+          if (m.type === "error" && m.error === "unauthorized") {
+            // Token missing or expired: log in again instead of showing
+            // demo data that could be mistaken for real detections.
+            dead = true;
+            localStorage.removeItem("token");
+            window.location.href = "/";
+            return;
+          }
           if (m.type === "alert") push(m.alert, false);
           if (m.type === "stats" && typeof m.events_seen === "number") setSeen(m.events_seen);
           if (m.type === "events") addTicks(m.events);
@@ -190,7 +210,15 @@ export default function LivePage() {
       };
 
       sock.onerror = () => { clearTimeout(bail); if (!dead) startDemo(); };
-      sock.onclose = () => { clearTimeout(bail); if (!dead) startDemo(); };
+      sock.onclose = (ev) => {
+        clearTimeout(bail);
+        if (ev && ev.code === 1008) {          // closed by the server: not logged in
+          dead = true;
+          window.location.href = "/";
+          return;
+        }
+        if (!dead) startDemo();
+      };
     } catch (e) {
       startDemo();
     }

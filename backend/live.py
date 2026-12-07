@@ -26,14 +26,71 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import secrets
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Optional
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel
+import jwt
+from fastapi import APIRouter, Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+
+import auth          # importing auth also loads sentinelai/.env
+import models
+from database import SessionLocal
 
 router = APIRouter()
+
+
+# ----------------------------------------------------------------- security
+#
+# Two kinds of caller, two kinds of lock:
+#
+#   * /ingest/stream and /ingest/reset are called by a MACHINE (a log shipper,
+#     the replay tool, curl). A machine runs for days, so a 60-minute login
+#     token does not fit. It sends a long-lived API key in the X-API-Key header.
+#
+#   * /ws/live is opened by a PERSON on the /live page. Browsers cannot attach
+#     an Authorization header to a WebSocket, so the page sends its login token
+#     as the FIRST message. Until that token checks out, the socket receives
+#     nothing and is closed.
+
+MIN_KEY_LENGTH = 32          # shorter keys are too easy to guess
+MAX_BATCH_EVENTS = 1000      # one request cannot flood the rolling window
+WS_AUTH_TIMEOUT = 5          # seconds the browser has to send its token
+
+
+def require_ingest_key(x_api_key: Optional[str] = Header(default=None)) -> None:
+    """Allow the request only if X-API-Key matches INGEST_API_KEY.
+
+    Fails CLOSED: if the server has no usable key configured, live ingest is
+    switched off entirely instead of being left open.
+    """
+    expected = (os.getenv("INGEST_API_KEY") or "").strip()
+    if len(expected) < MIN_KEY_LENGTH:
+        raise HTTPException(
+            status_code=503,
+            detail="Live ingest is disabled: set a long INGEST_API_KEY in sentinelai/.env",
+        )
+    # compare_digest takes the same time whether the first or last character
+    # is wrong, so an attacker cannot guess the key one character at a time.
+    if not x_api_key or not secrets.compare_digest(x_api_key.encode(), expected.encode()):
+        raise HTTPException(status_code=401, detail="Invalid or missing API key")
+
+
+def _user_from_token(token: str):
+    """Return the user a login token belongs to, or None if it is not valid."""
+    try:
+        payload = jwt.decode(token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
+        user_id = int(payload.get("sub"))
+    except Exception:
+        return None
+    db = SessionLocal()
+    try:
+        return db.query(models.User).filter(models.User.id == user_id).first()
+    finally:
+        db.close()
 
 # ------------------------------------------------------------------ thresholds
 # Same numbers as detection.py. Keep them in sync until they are merged.
@@ -72,18 +129,19 @@ ACTIONS = {
 # ----------------------------------------------------------------- data model
 
 class StreamEvent(BaseModel):
-    event_time: Optional[str] = None
-    source_ip: str
-    username: Optional[str] = None
-    event_type: Optional[str] = None
-    status: Optional[str] = None
-    port: Optional[int] = None
-    country: Optional[str] = None
-    password_sig: Optional[str] = None
+    # Length limits stop one oversized field from eating server memory.
+    event_time: Optional[str] = Field(default=None, max_length=64)
+    source_ip: str = Field(max_length=64)
+    username: Optional[str] = Field(default=None, max_length=256)
+    event_type: Optional[str] = Field(default=None, max_length=64)
+    status: Optional[str] = Field(default=None, max_length=64)
+    port: Optional[int] = Field(default=None, ge=0, le=65535)
+    country: Optional[str] = Field(default=None, max_length=64)
+    password_sig: Optional[str] = Field(default=None, max_length=256)
 
 
 class StreamBatch(BaseModel):
-    events: List[StreamEvent]
+    events: List[StreamEvent] = Field(max_length=MAX_BATCH_EVENTS)
 
 
 def _parse_time(value: Optional[str]) -> datetime:
@@ -385,7 +443,7 @@ async def _broadcast(payload: Dict[str, Any]) -> None:
 
 # ------------------------------------------------------------------ endpoints
 
-@router.post("/ingest/stream")
+@router.post("/ingest/stream", dependencies=[Depends(require_ingest_key)])
 async def ingest_stream(batch: StreamBatch) -> Dict[str, Any]:
     """Accept a batch of events from an agent or the replay tool."""
     fresh: List[Dict[str, Any]] = []
@@ -429,8 +487,31 @@ async def ingest_stream(batch: StreamBatch) -> Dict[str, Any]:
 
 @router.websocket("/ws/live")
 async def ws_live(websocket: WebSocket) -> None:
-    """Push alerts to the dashboard as they are detected."""
+    """Push alerts to the dashboard as they are detected.
+
+    The browser must send {"type": "auth", "token": "<login token>"} as its
+    first message within WS_AUTH_TIMEOUT seconds. Only then is it added to the
+    list of clients that receive alerts.
+    """
     await websocket.accept()
+    token = None
+    try:
+        raw = await asyncio.wait_for(websocket.receive_text(), timeout=WS_AUTH_TIMEOUT)
+        msg = json.loads(raw)
+        if isinstance(msg, dict) and msg.get("type") == "auth":
+            token = msg.get("token")
+    except Exception:
+        token = None
+
+    if not token or _user_from_token(str(token)) is None:
+        try:
+            await websocket.send_text(json.dumps({"type": "error", "error": "unauthorized"}))
+            await websocket.close(code=1008)   # 1008 = policy violation
+        except Exception:
+            pass
+        return
+
+    await websocket.send_text(json.dumps({"type": "auth_ok"}))
     _clients.append(websocket)
     try:
         await websocket.send_text(json.dumps({
@@ -448,7 +529,7 @@ async def ws_live(websocket: WebSocket) -> None:
             _clients.remove(websocket)
 
 
-@router.post("/ingest/reset")
+@router.post("/ingest/reset", dependencies=[Depends(require_ingest_key)])
 async def ingest_reset() -> Dict[str, str]:
     """Clear the window between demo runs."""
     global WINDOW
