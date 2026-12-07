@@ -2,7 +2,10 @@
 # Password scrambling (hashing) + login tokens (JWT) + a "who is logged in" check.
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import os
+import secrets
+import warnings
 import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -13,8 +16,31 @@ import models
 from database import get_db
 
 # --- Settings ---
-# In a real app, keep SECRET_KEY private (in a hidden file). Fine for learning now.
-SECRET_KEY = os.getenv("SECRET_KEY", "dev-only-insecure-key-do-not-use-in-production")
+# SECRET_KEY signs every login token. Anyone who knows it can forge a token
+# for any user, so it must be long, random and never written in the code.
+#
+# 1. Read the project's .env file (sentinelai/.env) when running locally.
+#    override=False: a real environment variable (e.g. set by Docker Compose)
+#    always wins over the file.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
+except ImportError:
+    pass  # python-dotenv not installed: rely on real environment variables
+
+# 2. Never fall back to a key that is written in the code (anyone on GitHub
+#    could read it). If no usable key is set, make a random one for this run.
+#    Safe, but every restart logs everyone out -- so set SECRET_KEY in .env.
+MIN_SECRET_LENGTH = 32
+SECRET_KEY = (os.getenv("SECRET_KEY") or "").strip()
+if len(SECRET_KEY) < MIN_SECRET_LENGTH:
+    warnings.warn(
+        "SECRET_KEY is missing or shorter than %d characters. Using a random "
+        "temporary key: all users will be logged out when the server restarts. "
+        "Put a long random SECRET_KEY in sentinelai/.env." % MIN_SECRET_LENGTH,
+        RuntimeWarning,
+    )
+    SECRET_KEY = secrets.token_urlsafe(64)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 
