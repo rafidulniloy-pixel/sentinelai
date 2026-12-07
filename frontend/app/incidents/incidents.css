@@ -1,0 +1,398 @@
+/* ============================================================
+   SentinelAI — Incidents
+
+   Same palette and spacing as the Integrity page so the two read
+   as one product. All classes are prefixed .inc- so globals.css
+   and the other pages are untouched. Background stays transparent
+   for CircuitBackground.
+
+   No external font import: the page makes no request to any
+   third-party server (fonts fall back to the system monospace).
+   ============================================================ */
+
+.inc {
+  --panel: rgba(13, 21, 40, 0.55);
+  --hair: rgba(99, 116, 173, 0.16);
+  --hair-lit: rgba(129, 140, 248, 0.34);
+
+  --ink: #e8eefc;
+  --ink-dim: #8e9fbe;
+  --ink-faint: #5d6c88;
+
+  --accent: #a78bfa;
+  --critical: #f43f5e;
+  --high: #fb7185;
+  --medium: #e0a94a;
+  --low: #2dd4a7;
+
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 104px 28px 72px;
+  color: var(--ink);
+}
+
+/* ============================================================ masthead */
+
+.inc-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--hair);
+  margin-bottom: 36px;
+}
+
+.inc-title {
+  margin: 0;
+  font-size: 1.6rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+
+.inc-lede {
+  margin: 8px 0 0;
+  max-width: 58ch;
+  font-size: 0.93rem;
+  line-height: 1.6;
+  color: var(--ink-dim);
+}
+
+.inc-window {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inc-window-k {
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+  margin-right: 4px;
+}
+
+.inc-chip {
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 500;
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid var(--hair);
+  background: transparent;
+  color: var(--ink-dim);
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.inc-chip:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--hair-lit);
+}
+
+.inc-chip.on {
+  color: #0a0f1d;
+  font-weight: 600;
+  border-color: transparent;
+  background: linear-gradient(135deg, #818cf8, #a78bfa);
+}
+
+.inc-chip:disabled { cursor: default; }
+.inc-chip:disabled:not(.on) { opacity: 0.5; }
+
+.inc-chip:focus-visible,
+.inc-head:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ================================================================ notes */
+
+.inc-note {
+  padding: 12px 16px;
+  margin-bottom: 24px;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  border: 1px solid var(--hair);
+  background: var(--panel);
+  color: var(--ink-dim);
+}
+
+.inc-note--bad {
+  color: #fecdd3;
+  border-color: rgba(244, 63, 94, 0.35);
+  background: rgba(244, 63, 94, 0.08);
+}
+
+/* ======================================================== the numbers */
+
+.inc-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  border-top: 1px solid var(--hair);
+  border-bottom: 1px solid var(--hair);
+}
+
+.inc-stat {
+  flex: 1 1 160px;
+  padding: 20px 22px 20px 0;
+}
+
+.inc-stat + .inc-stat--win {
+  border-left: 1px solid var(--hair);
+  padding-left: 22px;
+}
+
+.inc-stat-v {
+  display: block;
+  font-family: var(--mono);
+  font-size: 2.4rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  line-height: 1;
+  color: #fff;
+}
+
+.inc-stat--win .inc-stat-v { color: var(--low); }
+
+.inc-stat-k {
+  display: block;
+  margin-top: 8px;
+  font-size: 0.8rem;
+  color: var(--ink-faint);
+}
+
+.inc-arrow {
+  display: flex;
+  align-items: center;
+  padding: 0 22px 0 0;
+  font-size: 1.6rem;
+  color: var(--ink-faint);
+}
+
+.inc-foot {
+  margin: 12px 0 36px;
+  max-width: 72ch;
+  font-size: 0.8rem;
+  line-height: 1.6;
+  color: var(--ink-faint);
+}
+
+/* ================================================================ list */
+
+.inc-empty {
+  padding: 48px 24px;
+  text-align: center;
+  border: 1px dashed var(--hair);
+  border-radius: 12px;
+  color: var(--ink-dim);
+  font-size: 0.93rem;
+  line-height: 1.7;
+}
+
+.inc-empty b:first-child {
+  display: block;
+  color: var(--ink);
+  font-size: 1.05rem;
+}
+
+.inc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+  transition: opacity 0.2s;
+}
+
+.inc-list.is-loading { opacity: 0.5; }
+
+.inc-card {
+  --lvl: var(--low);
+  border: 1px solid var(--hair);
+  border-left: 3px solid var(--lvl);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.inc-card--critical { --lvl: var(--critical); }
+.inc-card--high     { --lvl: var(--high); }
+.inc-card--medium   { --lvl: var(--medium); }
+.inc-card--low      { --lvl: var(--low); }
+
+.inc-card.is-open { border-color: var(--hair-lit); border-left-color: var(--lvl); }
+
+.inc-head {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: start;
+  gap: 16px;
+  width: 100%;
+  padding: 18px 20px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.inc-head:hover { background: rgba(99, 102, 241, 0.05); }
+
+.inc-badge {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--lvl, var(--ink));
+  border: 1px solid currentColor;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.inc-badge--critical { color: var(--critical); }
+.inc-badge--high     { color: var(--high); }
+.inc-badge--medium   { color: var(--medium); }
+.inc-badge--low      { color: var(--low); }
+
+.inc-main { display: grid; gap: 6px; min-width: 0; }
+
+.inc-name {
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: #fff;
+}
+
+.inc-meta {
+  font-size: 0.84rem;
+  color: var(--ink-dim);
+}
+
+.inc-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.inc-tag {
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 0.78rem;
+  color: var(--ink-dim);
+  background: rgba(99, 116, 173, 0.12);
+  overflow-wrap: anywhere;
+}
+
+.inc-tag--ip {
+  font-family: var(--mono);
+  color: #a5b4fc;
+}
+
+.inc-risk {
+  display: grid;
+  justify-items: end;
+  line-height: 1;
+}
+
+.inc-risk b {
+  font-family: var(--mono);
+  font-size: 1.7rem;
+  font-weight: 600;
+  color: #fff;
+}
+
+.inc-risk small {
+  margin-top: 4px;
+  font-size: 0.68rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.inc-caret {
+  margin-top: 4px;
+  color: var(--ink-faint);
+  transition: transform 0.2s;
+}
+
+.inc-card.is-open .inc-caret { transform: rotate(180deg); }
+
+/* ============================================================ timeline */
+
+.inc-body {
+  padding: 4px 20px 20px 20px;
+  border-top: 1px solid var(--hair);
+}
+
+.inc-why {
+  margin: 14px 0 16px;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: var(--ink-dim);
+}
+
+.inc-why span { color: var(--ink); font-weight: 600; }
+
+.inc-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 18px;
+  border-left: 2px solid var(--hair-lit);
+  display: grid;
+  gap: 14px;
+}
+
+.inc-step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 170px 170px 1fr;
+  gap: 12px;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.inc-step::before {
+  content: "";
+  position: absolute;
+  left: -25px;
+  top: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--lvl);
+  box-shadow: 0 0 0 3px rgba(7, 11, 22, 0.9);
+}
+
+.inc-step-t {
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--ink-dim);
+}
+
+.inc-step-d { font-weight: 600; color: var(--ink); }
+
+.inc-step-r { color: var(--ink-dim); overflow-wrap: anywhere; }
+
+.inc-step-r small {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.76rem;
+  color: var(--ink-faint);
+}
+
+/* ============================================================== mobile */
+
+@media (max-width: 720px) {
+  .inc { padding: 96px 16px 56px; }
+  .inc-head { grid-template-columns: 1fr auto; }
+  .inc-badge { grid-column: 1 / -1; justify-self: start; }
+  .inc-caret { display: none; }
+  .inc-arrow { display: none; }
+  .inc-stat + .inc-stat--win { border-left: 0; padding-left: 0; }
+  .inc-step { grid-template-columns: 1fr; gap: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inc-list, .inc-caret { transition: none; }
+}
