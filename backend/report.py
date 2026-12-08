@@ -29,12 +29,54 @@ from reportlab.platypus import (
 # We reuse the SAME MITRE mapping the explanation engine uses, so the dashboard
 # and the PDF can never disagree with each other.
 from explain import MITRE_MAP
+from xml.sax.saxutils import escape as _xml_escape
 
 RISK_COLORS = {
     "High": colors.HexColor("#c0392b"),     # red
     "Medium": colors.HexColor("#b9770e"),   # amber
     "Low": colors.HexColor("#1e8449"),      # green
 }
+
+
+def _safe(value) -> str:
+    """Make text from the database safe to place inside a reportlab Paragraph.
+
+    reportlab reads <b>, <font>, <link>, <img> and & inside Paragraph text as
+    instructions. Usernames, IPs and evidence come from log files, which an
+    attacker can write into. Without escaping, one "<" in a username crashed
+    the whole report, a <link> tag planted a clickable phishing link in it, and
+    an <img> tag made the server try to open files on its own disk.
+
+    After escaping, < > & are printed as plain characters, never obeyed.
+    Every value that comes from data must go through this function.
+    """
+    if value is None:
+        return "-"
+    return _xml_escape(str(value))
+
+
+def _when(dt) -> str:
+    """Alert time as written in the log, e.g. '02 Aug 2026 15:54'."""
+    if dt is None:
+        return "-"
+    try:
+        return dt.strftime("%d %b %Y %H:%M")
+    except AttributeError:
+        return _safe(dt)
+
+
+def _account(username) -> str:
+    """The Account column.
+
+    Apache / Nginx access logs have no username, so the parser stores the web
+    page that was attacked (for example /wp-login.php) in that field. Label it
+    as a page so the report never presents a URL as a person's account.
+    """
+    if not username:
+        return "-"
+    if str(username).startswith("/"):
+        return "page " + _safe(username)
+    return _safe(username)
 
 
 def build_pdf(alerts, total_logs: int) -> bytes:
@@ -85,6 +127,14 @@ def build_pdf(alerts, total_logs: int) -> bytes:
     count_medium = sum(1 for a in alerts if a.risk_level == "Medium")
     count_low = sum(1 for a in alerts if a.risk_level == "Low")
 
+    # When did the activity happen? (log time, not report time)
+    times = [a.detected_at for a in alerts if getattr(a, "detected_at", None) is not None]
+    if times:
+        period = (f" The alerts cover activity from <b>{_when(min(times))}</b> "
+                  f"to <b>{_when(max(times))}</b> (times as recorded in the logs).")
+    else:
+        period = ""
+
     story = []
 
     # ---------------------------------------------------------------------
@@ -93,7 +143,7 @@ def build_pdf(alerts, total_logs: int) -> bytes:
     story.append(Paragraph("SentinelAI - Security Incident Report", style_title))
     story.append(Paragraph(
         f"Generated {generated_at} &nbsp;|&nbsp; AI-Powered Security Operations Assistant "
-        f"&nbsp;|&nbsp; CSE 499A, Group G-9",
+        f"&nbsp;|&nbsp; CSE 499B, Group G-9",
         style_meta,
     ))
     story.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor("#cccccc")))
@@ -107,7 +157,8 @@ def build_pdf(alerts, total_logs: int) -> bytes:
         f"unsupervised Isolation Forest anomaly model, using an escalation-only "
         f"risk-fusion policy (the AI may raise a risk score but never overrules a "
         f"confirmed rule detection). Findings are mapped to MITRE ATT&amp;CK "
-        f"techniques for cross-referencing with industry threat intelligence.",
+        f"techniques for cross-referencing with industry threat intelligence."
+        f"{period}",
         style_body,
     ))
 
@@ -118,24 +169,30 @@ def build_pdf(alerts, total_logs: int) -> bytes:
 
     # NOTE: "&" must be written as "&amp;" inside a reportlab Paragraph,
     # otherwise reportlab treats it as the start of an XML entity.
-    header = ["#", "Attack type", "ATT&amp;CK", "Source IP", "Account", "Risk", "Score"]
+    header = ["#", "Time (log)", "Attack type", "ATT&amp;CK", "Source IP",
+              "Account", "Risk", "Score"]
     table_data = [[Paragraph(h, style_cellh) for h in header]]
 
     for index, alert in enumerate(alerts, start=1):
         technique = MITRE_MAP.get(alert.attack_type)
         table_data.append([
             Paragraph(str(index), style_cell),
-            Paragraph(alert.attack_type, style_cell),
-            Paragraph(technique["id"] if technique else "-", style_cell),
-            Paragraph(alert.source_ip or "-", style_cell),
-            Paragraph(alert.username or "-", style_cell),
-            Paragraph(alert.risk_level, style_cell),
-            Paragraph(str(alert.risk_score), style_cell),
+            Paragraph(_when(getattr(alert, "detected_at", None)), style_cell),
+            Paragraph(_safe(alert.attack_type), style_cell),
+            Paragraph(_safe(technique["id"]) if technique else "-", style_cell),
+            Paragraph(_safe(alert.source_ip), style_cell),
+            Paragraph(_account(alert.username), style_cell),
+            Paragraph(_safe(alert.risk_level), style_cell),
+            Paragraph(_safe(alert.risk_score), style_cell),
         ])
 
     table = Table(
         table_data,
-        colWidths=[0.8 * cm, 4.0 * cm, 2.0 * cm, 3.4 * cm, 2.4 * cm, 1.6 * cm, 1.2 * cm],
+        # Total 16.8 cm: fits the 17.4 cm between the A4 margins, and each
+        # column is wide enough that IDs like "T1110.003" and two-digit row
+        # numbers stay on one line.
+        colWidths=[0.9 * cm, 3.0 * cm, 3.0 * cm, 1.9 * cm, 2.7 * cm,
+                   2.6 * cm, 1.5 * cm, 1.2 * cm],
         repeatRows=1,
     )
 
@@ -151,7 +208,7 @@ def build_pdf(alerts, total_logs: int) -> bytes:
     # Colour the "Risk" cell of each row according to its level.
     for row_index, alert in enumerate(alerts, start=1):
         risk_color = RISK_COLORS.get(alert.risk_level, colors.black)
-        table_style.append(("TEXTCOLOR", (5, row_index), (5, row_index), risk_color))
+        table_style.append(("TEXTCOLOR", (6, row_index), (6, row_index), risk_color))
 
     table.setStyle(TableStyle(table_style))
     story.append(table)
@@ -165,24 +222,28 @@ def build_pdf(alerts, total_logs: int) -> bytes:
         technique = MITRE_MAP.get(alert.attack_type)
 
         story.append(Paragraph(
-            f"<b>{index}. {alert.attack_type}</b> &nbsp;-&nbsp; "
-            f"{alert.risk_level} risk (score {alert.risk_score}/100)",
+            f"<b>{index}. {_safe(alert.attack_type)}</b> &nbsp;-&nbsp; "
+            f"{_safe(alert.risk_level)} risk (score {_safe(alert.risk_score)}/100)",
             style_body,
         ))
 
         # The evidence string also carries the AI anomaly score and, when SHAP
         # attribution is available, the features that drove the decision.
-        story.append(Paragraph(f"<b>Evidence:</b> {alert.evidence}", style_body))
+        story.append(Paragraph(
+            f"<b>When:</b> {_when(getattr(alert, 'detected_at', None))} (log time)",
+            style_body,
+        ))
+        story.append(Paragraph(f"<b>Evidence:</b> {_safe(alert.evidence)}", style_body))
 
         if technique:
             story.append(Paragraph(
-                f"<b>MITRE ATT&amp;CK:</b> {technique['id']} - {technique['name']} "
-                f"({technique['tactic']})",
+                f"<b>MITRE ATT&amp;CK:</b> {_safe(technique['id'])} - "
+                f"{_safe(technique['name'])} ({_safe(technique['tactic'])})",
                 style_mitre,
             ))
 
         story.append(Paragraph(
-            f"<b>Recommended action:</b> {alert.recommendation}", style_action
+            f"<b>Recommended action:</b> {_safe(alert.recommendation)}", style_action
         ))
         story.append(Spacer(1, 10))
 
@@ -202,9 +263,9 @@ def build_pdf(alerts, total_logs: int) -> bytes:
                      for h in ["Technique ID", "Technique", "Tactic", "Alerts"]]]
         for (tid, tname, tactic), count in sorted(coverage.items()):
             cov_data.append([
-                Paragraph(tid, style_cell),
-                Paragraph(tname, style_cell),
-                Paragraph(tactic, style_cell),
+                Paragraph(_safe(tid), style_cell),
+                Paragraph(_safe(tname), style_cell),
+                Paragraph(_safe(tactic), style_cell),
                 Paragraph(str(count), style_cell),
             ])
         cov_table = Table(
@@ -231,9 +292,10 @@ def build_pdf(alerts, total_logs: int) -> bytes:
     story.append(Spacer(1, 6))
     story.append(Paragraph(
         "Generated automatically by SentinelAI. Detection covers brute force, credential "
-        "stuffing, password spraying, impossible travel and port scanning, plus Isolation "
-        "Forest anomaly scoring with SHAP feature attribution. Technique identifiers follow "
-        "the MITRE ATT&amp;CK Enterprise matrix.",
+        "stuffing, password spraying, impossible travel, port scanning, suspicious failed "
+        "logins and off-hours logins, plus Isolation Forest anomaly scoring with SHAP "
+        "feature attribution. Times are taken from the analysed logs. Technique "
+        "identifiers follow the MITRE ATT&amp;CK Enterprise matrix.",
         style_meta,
     ))
 

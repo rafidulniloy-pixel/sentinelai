@@ -190,7 +190,10 @@ def generate_explanation(alert) -> dict:
     target = ""
     if alert.source_ip:
         target += f"from {alert.source_ip}"
-    if alert.username:
+    if alert.username and str(alert.username).startswith("/"):
+        # Web access logs: the "username" is the page that was attacked.
+        target += f" against the web page '{alert.username}'"
+    elif alert.username:
         target += f" against the account '{alert.username}'"
     target = target.strip() or "in the analysed logs"
 

@@ -36,6 +36,18 @@ OFFHOURS_START = 0           # successful logins between these hours are
 OFFHOURS_END = 5             # outside normal working time
 
 
+def _is_web_page(user) -> bool:
+    """Apache / Nginx access logs carry no username, so parsers.py stores the
+    web page that was hit (e.g. /wp-login.php) in the username field. Those
+    values start with '/'. Wording only -- detection logic is unchanged."""
+    return isinstance(user, str) and user.startswith("/")
+
+
+def _target(user) -> str:
+    """'account 'admin'' or 'web page '/wp-login.php'' for alert text."""
+    return f"web page '{user}'" if _is_web_page(user) else f"account '{user}'"
+
+
 def _add_alert(db, attack_type, source_ip, username, risk_level, risk_score,
                evidence, recommendation, event_time=None):
     """
@@ -70,9 +82,12 @@ def detect_brute_force(db, logs):
             span = (times[i + BRUTE_FORCE_FAILS - 1] - times[i]).total_seconds()
             if span <= BRUTE_FORCE_WINDOW:
                 _add_alert(db, "Brute Force Attack", ip, user, "High", 92,
-                    f"{len(times)} failed logins on account '{user}' from {ip} "
+                    f"{len(times)} failed logins on {_target(user)} from {ip} "
                     f"({BRUTE_FORCE_FAILS} within {int(span)}s)",
-                    f"Block IP {ip} and temporarily lock account '{user}'. Enable rate-limiting.",
+                    (f"Block IP {ip}. Add rate-limiting or a CAPTCHA to the login page "
+                     f"'{user}' and check which accounts were tried."
+                     if _is_web_page(user) else
+                     f"Block IP {ip} and temporarily lock account '{user}'. Enable rate-limiting."),
                     event_time=times[0])
                 found += 1
                 break
@@ -197,9 +212,11 @@ def detect_suspicious_failed_logins(db, logs):
         span = (times[-1] - times[0]).total_seconds()
         if span <= SUSPICIOUS_WINDOW:
             _add_alert(db, "Suspicious Failed Logins", ip, user, "Medium", 45,
-                f"{len(times)} failed logins on account '{user}' from {ip} over "
+                f"{len(times)} failed logins on {_target(user)} from {ip} over "
                 f"{int(span)}s - below the brute-force threshold but still unusual",
-                f"Review recent activity for '{user}' and consider requiring MFA.",
+                (f"Review recent login attempts on the page '{user}' and consider rate-limiting."
+                 if _is_web_page(user) else
+                 f"Review recent activity for '{user}' and consider requiring MFA."),
                 event_time=times[0])
             found += 1
     return found
