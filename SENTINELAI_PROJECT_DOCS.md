@@ -5,7 +5,8 @@
 > summaries. Where a module does not work, that is stated plainly rather than
 > described as if it did.
 >
-> **Generated:** December 2026 · **Covers:** CSE 499A (complete) + CSE 499B (in progress)
+> **Generated:** December 2026 · **Last updated:** 10 December 2026 — security and
+> correctness pass, summarised in §8.8 · **Covers:** CSE 499A (complete) + CSE 499B (in progress)
 >
 > **For AI assistants:** read §8.6 first. It tells you what is live, what is dead
 > code, and which lines must not be changed without reading the evidence behind
@@ -200,9 +201,9 @@ file's own header.
 ```
 sentinelai/
 ├── README.md                     Week-1 skeleton README (now OUT OF DATE — see §8.5)
-├── .gitignore                    ⚠ contains a real bug — see §8.4
+├── .gitignore                    fixed 5 Dec 2026 (*.db, *.backup) — see §8.4
 ├── .gitattributes
-├── .env                          SECRET_KEY, POSTGRES_PASSWORD (git-ignored ✅)
+├── .env                          SECRET_KEY, POSTGRES_PASSWORD, INGEST_API_KEY (git-ignored ✅)
 ├── docker-compose.yml            3 services: db, backend, frontend
 │
 ├── backend/
@@ -214,19 +215,19 @@ sentinelai/
 │   ├── package-lock.json         ⚠ STRAY
 │   │
 │   │  ── LIVE CORE (wired into main.py) ──
-│   ├── main.py             260 l  FastAPI app, 11 endpoints, 3 routers
+│   ├── main.py             271 l  FastAPI app, 11 endpoints, 3 routers
 │   ├── database.py          31 l  engine / SessionLocal / Base / get_db
 │   ├── models.py            47 l  User, LogEntry, Alert
 │   ├── schemas.py           34 l  UserCreate, UserOut, LoginRequest, Token
-│   ├── auth.py              65 l  bcrypt, JWT, get_current_user
+│   ├── auth.py              91 l  bcrypt, JWT, get_current_user
 │   ├── parsers.py          270 l  CSV / JSON / Apache parsers + dispatcher
-│   ├── detection.py        237 l  7 rule detectors + run_all()
-│   ├── ai_engine.py        177 l  IsolationForest + SHAP + escalation fusion
-│   ├── explain.py          215 l  MITRE_MAP, ATTACK_KNOWLEDGE, explanations
-│   ├── report.py           241 l  reportlab PDF incident report
-│   ├── live.py             457 l  streaming detection + WebSocket (499B)
-│   ├── ledger.py           388 l  tamper-evident SHA-256 hash chain (499B)
-│   ├── incidents.py        200 l  incident correlation API (499B)
+│   ├── detection.py        270 l  7 rule detectors + run_all()
+│   ├── ai_engine.py        185 l  IsolationForest + SHAP + escalation fusion
+│   ├── explain.py          218 l  MITRE_MAP, ATTACK_KNOWLEDGE, explanations
+│   ├── report.py           303 l  reportlab PDF incident report
+│   ├── live.py             538 l  streaming detection + WebSocket (499B)
+│   ├── ledger.py           396 l  tamper-evident SHA-256 hash chain (499B)
+│   ├── incidents.py        207 l  incident correlation API (499B)
 │   │
 │   │  ── STANDALONE / NOT WIRED IN ──
 │   ├── live_detection.py   236 l  ❌ BROKEN — cannot import (see §4.14)
@@ -244,11 +245,11 @@ sentinelai/
 │   ├── benchmark_results.md   39 l  saved benchmark output
 │   │
 │   │  ── DATA (git-ignored) ──
-│   ├── sentinelai.db              ⚠ TRACKED IN GIT — see §8.4
+│   ├── sentinelai.db              local only, git-ignored (untracked 5 Dec 2026)
 │   ├── Tuesday-WorkingHours.pcap_ISCX.csv   129 MB, ignored ✅
 │   ├── sample_cicids2017_tuesday.csv
-│   ├── auth.py.backup             ⚠ TRACKED IN GIT
-│   └── database.py.backup         ⚠ TRACKED IN GIT
+│   ├── auth.py.backup             local only, git-ignored (untracked 5 Dec 2026)
+│   └── database.py.backup         local only, git-ignored (untracked 5 Dec 2026)
 │
 ├── eval/                          Evaluation harness on the AIT dataset
 │   ├── ait_loader.py       428 l  AIT logs → events.jsonl with ground truth
@@ -274,13 +275,15 @@ sentinelai/
         ├── page.module.css 142 l
         ├── page.js        122 l   login + animated fingerprint SVG
         ├── register/page.js 170 l register + auto-login
-        ├── dashboard/page.js 319 l KPIs, charts, filters, explanations
+        ├── dashboard/page.js 331 l KPIs, charts, filters, explanations
         ├── upload/page.js  138 l  file picker + FormData upload
-        ├── live/page.js    434 l  WebSocket feed + demo fallback
+        ├── live/page.js    462 l  WebSocket feed + demo fallback
         ├── live/live.css   615 l
-        ├── integrity/page.js 392 l hash-chain UI with sweep animation
+        ├── integrity/page.js 415 l hash-chain UI with sweep animation
         ├── integrity/integrity.css 471 l
-        ├── NavBar.js        82 l  4 nav links + logout
+        ├── incidents/page.js 289 l alert → incident grouping + timelines (Dec 2026)
+        ├── incidents/incidents.css 398 l
+        ├── NavBar.js        93 l  5 nav links + logout
         ├── AlertCharts.js  112 l  doughnut + bar
         └── CircuitBackground.js 158 l decorative SVG
 ```
@@ -289,7 +292,7 @@ sentinelai/
 
 ## 4. Exhaustive File-by-File Code Breakdown
 
-### 4.1 `backend/main.py` — 260 lines
+### 4.1 `backend/main.py` — 271 lines
 
 **Primary responsibility.** The FastAPI application object, CORS configuration,
 all 11 core endpoints, and registration of the three 499B routers.
@@ -309,10 +312,10 @@ all 11 core endpoints, and registration of the three 499B routers.
 | `login()` | `POST /auth/login` | — | `verify_password` then `create_access_token(user.id)`; 401 on failure |
 | `get_me()` | `GET /auth/me` | ✅ | Returns the current user |
 | `upload_logs()` | `POST /logs/upload` | ✅ | Reads bytes, `.decode("utf-8", errors="ignore")`, calls `parsers.parse_log_file`, inserts each row, returns `{format_detected, rows_saved, rows_skipped}` |
-| `count_logs()` | `GET /logs/count` | ❌ **unprotected** | Returns `{total_log_entries}` |
+| `count_logs()` | `GET /logs/count` | ✅ | Returns `{total_log_entries}` |
 | `run_detection()` | `POST /detect` | ✅ | `detection.run_all(db)` then `ai_engine.run_ai(db)` |
-| `list_alerts()` | `GET /alerts` | ❌ **unprotected** | Orders by `risk_score desc`, attaches `explain.generate_explanation(a)` per alert |
-| `explain_alert()` | `GET /alerts/{alert_id}/explain` | ❌ **unprotected** | 404 if not found |
+| `list_alerts()` | `GET /alerts` | ✅ | Orders by `risk_score desc`, includes `detected_at`, attaches `explain.generate_explanation(a)` per alert |
+| `explain_alert()` | `GET /alerts/{alert_id}/explain` | ✅ | 404 if not found |
 | `download_report()` | `GET /reports/pdf` | ✅ | 404 if no alerts; returns `Response` with `Content-Disposition: attachment` |
 
 **Router registration (lines 254–261), placed at the bottom of the file:**
@@ -335,9 +338,9 @@ app.include_router(incidents_router)
 `models`, `parsers`, `report`, `schemas`, `database`, `auth`, plus the three
 routers. Everything in the batch path flows through this file.
 
-**Security note.** `GET /logs/count`, `GET /alerts` and `GET /alerts/{id}/explain`
-have **no authentication dependency**. Anyone who can reach the backend can read
-every alert. Fix by adding `current_user: models.User = Depends(get_current_user)`.
+**Security note.** Every route except `/`, `/health`, `/auth/register` and
+`/auth/login` now requires a valid login token. `/logs/count`, `/alerts` and
+`/alerts/{id}/explain` were unprotected until 5 December 2026 (§8.8).
 
 ---
 
@@ -375,7 +378,7 @@ PostgreSQL in Docker.**
 |---|---|---|
 | `User` | `users` | `id` PK, `full_name`, `email` (unique, indexed), `password_hash`, `created_at` (server default) |
 | `LogEntry` | `log_entries` | `id` PK, `event_time` (indexed, NOT NULL), `source_ip` (indexed, NOT NULL), `username` (indexed), `event_type` (indexed, NOT NULL), `status`, `port` (Integer), `country`, `password_sig`, `uploaded_at` |
-| `Alert` | `alerts` | `id` PK, `attack_type` (indexed, NOT NULL), `source_ip` (indexed), `username`, `risk_level` NOT NULL, `risk_score` Integer NOT NULL, `evidence`, `recommendation`, `detected_at` |
+| `Alert` | `alerts` | `id` PK, `attack_type` (indexed, NOT NULL), `source_ip` (indexed), `username`, `risk_level` NOT NULL, `risk_score` Integer NOT NULL, `evidence`, `recommendation`, `detected_at` (log time of the attack's first event — not the time detection ran; see §8.8) |
 
 > ⚠ **There is no `user_id` column on `LogEntry` or `Alert`.** This has two
 > consequences: (a) there is **no multi-tenancy** — all users share one pool of
@@ -401,7 +404,7 @@ Without the extra, the app fails at import with
 
 ---
 
-### 4.5 `backend/auth.py` — 65 lines
+### 4.5 `backend/auth.py` — 91 lines
 
 **Primary responsibility.** Password hashing, JWT issuance, and the
 authentication dependency.
@@ -416,10 +419,20 @@ authentication dependency.
 **Configuration (environment-driven):**
 
 ```python
-SECRET_KEY = os.getenv("SECRET_KEY", "dev-only-insecure-key-do-not-use-in-production")
+load_dotenv(<project root>/.env, override=False)   # real env vars (Docker) win
+SECRET_KEY = (os.getenv("SECRET_KEY") or "").strip()
+if len(SECRET_KEY) < 32:                            # missing, empty or too short
+    warnings.warn(...)                              # loud warning in the terminal
+    SECRET_KEY = secrets.token_urlsafe(64)          # random, per process
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
 ```
+
+> **Fail-safe, never fail-open.** Until December 2026 the code fell back to a
+> hard-coded key that is visible on GitHub, and nothing loaded `.env` for local
+> runs, so local servers signed tokens with the public key (anyone could forge a
+> login). Now there is no hard-coded key: if none is configured, a random one is
+> generated, which at worst logs everyone out on restart.
 
 `bearer_scheme = HTTPBearer()` drives the **Authorize** button in `/docs`.
 
@@ -481,7 +494,7 @@ time, method, path, status. HTTP status is mapped to an event type:
 
 ---
 
-### 4.7 `backend/detection.py` — 237 lines
+### 4.7 `backend/detection.py` — 270 lines
 
 **Primary responsibility.** The rule engine: seven deterministic detectors.
 
@@ -524,7 +537,7 @@ then `db.commit()`. Returns a per-detector count plus `total_alerts` and
 
 ---
 
-### 4.8 `backend/ai_engine.py` — 177 lines
+### 4.8 `backend/ai_engine.py` — 185 lines
 
 **Primary responsibility.** Unsupervised anomaly detection, SHAP attribution,
 and the escalation-only risk fusion.
@@ -580,7 +593,7 @@ Returns `{ips_analyzed, alerts_updated_with_ai, ai_only_flags, shap_attribution}
 
 ---
 
-### 4.9 `backend/explain.py` — 215 lines
+### 4.9 `backend/explain.py` — 218 lines
 
 **Primary responsibility.** Convert a technical alert into plain language a
 non-expert can act on. **Deterministic templates, not an LLM** — this is the
@@ -632,7 +645,7 @@ If `"AI drivers:"` is present it appends the named features.
 
 ---
 
-### 4.10 `backend/report.py` — 241 lines
+### 4.10 `backend/report.py` — 303 lines
 
 **Primary responsibility.** Build the PDF incident report in memory and return
 raw bytes.
@@ -659,7 +672,7 @@ so the dashboard and PDF can never disagree.
 
 ---
 
-### 4.11 `backend/live.py` — 457 lines ✅ WIRED IN
+### 4.11 `backend/live.py` — 538 lines ✅ WIRED IN
 
 **Primary responsibility.** Real-time streaming detection over a rolling
 in-memory window, with deduplication and WebSocket broadcast.
@@ -722,16 +735,16 @@ DEDUP_SECONDS  = 600    # one alert per (attack, subject) per 10 minutes
 
 | Route | Behaviour |
 |---|---|
-| `POST /ingest/stream` | Per-event detection + dedup, broadcasts `alert`, `stats` and an `events` ticker built from the last 4 events. Returns `{accepted, alerts, events_seen}` |
-| `WS /ws/live` | Accepts, registers the client, sends initial stats, then `asyncio.wait_for(receive_text(), timeout=3600)` to detect disconnects |
-| `POST /ingest/reset` | Rebuilds `WINDOW` and clears dedup state between demo runs |
+| `POST /ingest/stream` | **Requires `X-API-Key` = `INGEST_API_KEY`** (401 wrong/missing, 503 if the server has no key). Max 1000 events per batch, field lengths capped. Per-event detection + dedup, broadcasts `alert`, `stats` and an `events` ticker built from the last 4 events. Returns `{accepted, alerts, events_seen}` |
+| `WS /ws/live` | Accepts, then waits up to 5 s for `{"type":"auth","token":<login token>}` as the **first message**. Invalid or missing → `{"type":"error"}` and close code **1008**; valid → `{"type":"auth_ok"}`, then registers the client and sends stats. Browsers cannot set headers on a WebSocket, hence the first-message handshake |
+| `POST /ingest/reset` | **Requires `X-API-Key`.** Rebuilds `WINDOW` and clears dedup state between demo runs |
 
 > ⚠ **All state is in module-level globals.** A second Uvicorn worker would have
 > its own window and its own client list. This is single-process only.
 
 ---
 
-### 4.12 `backend/incidents.py` — 200 lines ✅ WIRED IN
+### 4.12 `backend/incidents.py` — 207 lines ✅ WIRED IN
 
 **Primary responsibility.** Group database alerts into incidents with timelines.
 
@@ -777,7 +790,7 @@ untested.**
 
 ---
 
-### 4.13 `backend/ledger.py` — 388 lines ✅ WIRED IN
+### 4.13 `backend/ledger.py` — 396 lines ✅ WIRED IN
 
 **Primary responsibility.** An append-only, tamper-evident record where each
 entry carries a SHA-256 fingerprint of the entry before it.
@@ -1289,8 +1302,8 @@ every page inherits it, then `{children}`. Exports `metadata` with the title
 ### 4.36 `frontend/app/page.js` — 122 lines — Login
 
 `"use client"` on line 1. State: `email`, `password`, `message`, `loading`.
-**Pre-filled with `rafi@example.com` / `mysecret123` for demo convenience —
-remove before any real deployment.**
+Fields start **empty** (`type="email"`, `required`, autocomplete hints). The
+pre-filled demo credentials were removed on 5 December 2026.
 
 `handleLogin(e)` calls `e.preventDefault()`, POSTs to
 `http://localhost:8000/auth/login`, stores `data.access_token` in
@@ -1309,7 +1322,7 @@ all fields non-empty, password ≥ 6 characters. **Two-step flow** — `POST
 /auth/register`, then immediately `POST /auth/login` so the new user lands on the
 dashboard without typing credentials twice.
 
-### 4.38 `frontend/app/dashboard/page.js` — 319 lines
+### 4.38 `frontend/app/dashboard/page.js` — 331 lines
 
 `const API = "http://localhost:8000"` — **hard-coded**, unlike `/live` and
 `/integrity` which read `process.env.NEXT_PUBLIC_API_URL`.
@@ -1347,7 +1360,7 @@ zone showing the file name and KB size.
 **`Content-Type` is deliberately not set** so the browser generates the multipart
 boundary. On success shows `format_detected`, `rows_saved` and `rows_skipped`.
 
-### 4.40 `frontend/app/live/page.js` — 434 lines
+### 4.40 `frontend/app/live/page.js` — 462 lines
 
 `"use client"` on line 1, with a comment block below it explaining exactly why
 it must stay there.
@@ -1357,6 +1370,12 @@ const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const WS_URL = API.replace(/^http/, "ws") + "/ws/live";
 const MAX_FEED = 50;  const MAX_TICKS = 6;
 ```
+
+**Login handshake (December 2026).** `onopen` sends
+`{type: "auth", token: localStorage.token}`; the status turns **live** only on
+`auth_ok`. An `unauthorized` reply or close code 1008 sends the user to the login
+page instead of falling back to demo mode, so demo data is never shown in place
+of a failed login.
 
 | Helper | Behaviour |
 |---|---|
@@ -1377,7 +1396,7 @@ presentation never dies on stage". Alerts carry `demo: true`.
 > demonstration.** Showing replay data as live detection would misrepresent the
 > system. The code does mark them, but the marking must be visible on screen.
 
-### 4.41 `frontend/app/integrity/page.js` — 392 lines
+### 4.41 `frontend/app/integrity/page.js` — 415 lines
 
 `const STEP_MS = 55` — **must stay in step with the 55 ms in `integrity.css`**,
 or the animation and the counter drift apart.
@@ -1397,12 +1416,24 @@ travel down the records. Sweep length is
 `syncAlerts()` calls `POST /integrity/sync`; a seal action calls
 `POST /integrity/seal`.
 
-### 4.42 `frontend/app/NavBar.js` — 82 lines
+### 4.42 `frontend/app/NavBar.js` — 93 lines
 
 `"use client"` on line 1. Uses `usePathname()` to apply the `on` class to the
-active link. Four links — Dashboard, Upload logs, Live, Integrity — each with an
-inline SVG icon. `logout()` removes the token from `localStorage` and pushes `/`.
+active link. Five links — Dashboard, Upload logs, Live, Incidents, Integrity —
+each with an inline SVG icon. `logout()` removes the token from `localStorage` and pushes `/`.
 A "System online" status dot sits on the right.
+
+### 4.42a `frontend/app/incidents/page.js` + `incidents.css` — added December 2026
+
+`"use client"` on line 1. Calls `GET /incidents?window_minutes=N` with the login
+token (local `authFetch` helper; 401/403 → token removed, back to login). Shows
+**alerts → incidents → % reduction**, a window selector (15 min / 1 h / 6 h),
+and the incident list sorted critical → low, then risk, then newest. Each card
+expands to the risk explanation and a step-by-step timeline. Times are printed
+exactly as in the logs (no time-zone conversion). All log-derived text is
+rendered through React's default escaping — **never** use
+`dangerouslySetInnerHTML` here (log fields are attacker-controlled). The CSS
+uses an `.inc-` prefix and makes no third-party font request.
 
 ### 4.43 `frontend/app/AlertCharts.js` — 112 lines
 
@@ -1471,7 +1502,7 @@ content stays readable), **depth** (three layers at different opacities), and
 > The healthcheck matters: a container being "running" is not the same as
 > PostgreSQL being ready to accept queries.
 
-**`.env`** — `SECRET_KEY`, `POSTGRES_PASSWORD`. **Correctly git-ignored**
+**`.env`** — `SECRET_KEY`, `POSTGRES_PASSWORD`, `INGEST_API_KEY`. **Correctly git-ignored**
 (`.gitignore` line 17), verified with `git ls-files`.
 
 **`.gitignore`** — ⚠ contains a real bug, see §8.4.
@@ -1718,21 +1749,21 @@ event_time,source_ip,username,event_type,status,port,country,password_sig
 | POST | `/auth/login` | — | `{email, password}` | `{access_token, token_type}` · 401 |
 | GET | `/auth/me` | ✅ | — | `UserOut` |
 | POST | `/logs/upload` | ✅ | multipart `file` | `{message, format_detected, rows_saved, rows_skipped}` · 400 |
-| GET | `/logs/count` | ⚠ none | — | `{total_log_entries}` |
+| GET | `/logs/count` | ✅ | — | `{total_log_entries}` |
 | POST | `/detect` | ✅ | — | `{rules: {...}, ai: {...}}` |
-| GET | `/alerts` | ⚠ none | — | `[Alert + explanation]` |
-| GET | `/alerts/{id}/explain` | ⚠ none | — | `{alert_id, attack_type, risk_level, risk_score, explanation}` · 404 |
+| GET | `/alerts` | ✅ | — | `[Alert + detected_at + explanation]` |
+| GET | `/alerts/{id}/explain` | ✅ | — | `{alert_id, attack_type, risk_level, risk_score, explanation}` · 404 |
 | GET | `/reports/pdf` | ✅ | — | `application/pdf` attachment · 404 if no alerts |
 
 #### Streaming (`live.py`)
 
-| Method | Path | Request | Response |
-|---|---|---|---|
-| POST | `/ingest/stream` | `{events: [StreamEvent]}` | `{accepted, alerts, events_seen}` |
-| WS | `/ws/live` | — | messages of `type` `alert` / `stats` / `events` |
-| POST | `/ingest/reset` | — | `{status: "reset"}` |
+| Method | Path | Auth | Request | Response |
+|---|---|---|---|---|
+| POST | `/ingest/stream` | `X-API-Key` | `{events: [StreamEvent]}` (≤ 1000) | `{accepted, alerts, events_seen}` · 401 · 503 · 422 |
+| WS | `/ws/live` | login token as first message | `{type:"auth", token}` | `auth_ok`, then `alert` / `stats` / `events` · close 1008 |
+| POST | `/ingest/reset` | `X-API-Key` | — | `{status: "reset"}` · 401 · 503 |
 
-#### Integrity (`ledger.py`)
+#### Integrity (`ledger.py`) — every route requires login (router-level dependency)
 
 | Method | Path | Response |
 |---|---|---|
@@ -1743,11 +1774,11 @@ event_time,source_ip,username,event_type,status,port,country,password_sig
 | GET | `/integrity/entries?limit=25` | `{entries: [{seq, event_type, summary, hash, prev_hash, created_at}]}` |
 | POST | `/integrity/record-detection-run?alerts_found=N` | `{seq, hash}` |
 
-#### Incidents (`incidents.py`)
+#### Incidents (`incidents.py`) — every route requires login (router-level dependency)
 
 | Method | Path | Response |
 |---|---|---|
-| GET | `/incidents?window_minutes=60` | `{incidents: [...], summary: {...}}` |
+| GET | `/incidents?window_minutes=60` | `{incidents: [...], summary: {...}}` · 422 outside 1–1440 |
 | GET | `/incidents/summary` | `{alerts, incidents, reduction_percent, skipped_alerts_without_time, window_minutes, critical, high}` |
 
 **`StreamEvent`:** `event_time?`, `source_ip` (required), `username?`,
@@ -1776,12 +1807,18 @@ python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 # paste the output after SECRET_KEY= in .env
 ```
 
-`.env` must contain:
+`.env` must contain (generate each key with the `secrets` command above):
 
 ```
-SECRET_KEY=<your generated key>
-POSTGRES_PASSWORD=sentinel_dev_password
+SECRET_KEY=<long random key, at least 32 characters>
+POSTGRES_PASSWORD=<long random password>
+INGEST_API_KEY=<long random key, at least 32 characters>
 ```
+
+Without `SECRET_KEY` the backend still starts but prints a warning and logs
+everyone out on each restart. Without `INGEST_API_KEY`, `/ingest/*` answers 503
+(live ingest switched off). Postgres only reads `POSTGRES_PASSWORD` the first
+time its volume is created.
 
 **Run**
 
@@ -1811,8 +1848,13 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-uvicorn main:app --reload
+python -m uvicorn main:app --reload   # "python -m" guarantees the venv's Python
 ```
+
+> If a plain `uvicorn` command fails with `No module named 'sklearn'` although
+> the install succeeded, the shell found a *global* uvicorn. Use
+> `python -m uvicorn` (and `hash -r` once). The backend reads `sentinelai/.env`
+> itself, so `SECRET_KEY` and `INGEST_API_KEY` apply to local runs too.
 
 **Terminal 2 — frontend**
 
@@ -1840,8 +1882,13 @@ locally. The switch is the `DATABASE_URL` environment variable (§4.2).
 2. Upload a CSV with the §6.3 header
 3. Click **Run detection**
 4. Expand an alert → **Why is this High risk?**
-5. **Download report**
-6. Visit `/integrity` → **Sync** → **Verify** → **Seal**
+5. **Download report** — includes log times, MITRE IDs and recommended actions
+6. Visit **Incidents** — switch the window (15 min / 1 h / 6 h) and open a timeline
+7. Visit `/integrity` → **Sync** → **Verify** → **Seal**
+8. Visit **Live**, then send events with `curl` and the `X-API-Key` (§7.5)
+
+> Log in again shortly before a demo: tokens expire after 60 minutes and every
+> protected page then returns to the login screen.
 
 > **CIC-IDS2017 cannot be uploaded to the web app.** The `MachineLearningCSV`
 > files contain flow statistics with no source IP, no timestamp and no username.
@@ -1937,7 +1984,9 @@ python3 diagnose_benchmark.py Tuesday-WorkingHours.pcap_ISCX.csv
 | PDF reporting | ✅ Working |
 | JWT authentication | ✅ Working |
 | Docker + PostgreSQL | ✅ Working |
-| Live streaming + WebSocket | ✅ Wired in; end-to-end UI test not documented |
+| Live streaming + WebSocket | ✅ Working; API key on ingest, login on WebSocket; end-to-end tested 7 Dec 2026 |
+| Authentication on every data route | ✅ Done 5–7 Dec 2026 (§8.8) |
+| Incidents page | ✅ Added 7 Dec 2026 |
 | Tamper-evident ledger | ✅ Working |
 | Incident correlation | ✅ Working, measured (75% reduction) |
 | AIT evaluation harness | ✅ Working, measured |
@@ -1948,7 +1997,7 @@ python3 diagnose_benchmark.py Tuesday-WorkingHours.pcap_ISCX.csv
 | `detection_config.py` | 🟡 Unwired, values disagree with reality |
 | NLP modules (3) | 🟡 Standalone, confidence metric flawed |
 | Log shipper agent | ❌ Not built |
-| Per-customer API keys | ❌ Not built |
+| Per-customer API keys | 🟡 One shared `INGEST_API_KEY`; per-customer keys not built |
 | Multi-tenancy | ❌ Not built |
 | HTTPS / TLS | ❌ Not configured |
 
@@ -1962,18 +2011,24 @@ python3 diagnose_benchmark.py Tuesday-WorkingHours.pcap_ISCX.csv
 | **Thresholds duplicated** | `detection.py` and `live.py` must be kept in sync by hand |
 | **Single process only** | `live.py` state is in module globals |
 | **No multi-tenancy** | All users share one pool of logs and alerts |
-| **Three unprotected endpoints** | `/logs/count`, `/alerts`, `/alerts/{id}/explain` |
 | **Correlation false-join rate untested** | Two people behind one office IP would merge |
 | **Adversarial evasion** | An attacker pacing below thresholds evades the rules |
 | **Apache logs lose port/country** | Port Scanning and Impossible Travel cannot fire on them |
 | **CORS hard-coded** | `http://localhost:3000` only |
-| **Demo credentials pre-filled** | `app/page.js` lines 7–8 |
+| **Open WebSocket outlives its token** | A `/live` socket is not closed when the 60-minute token expires; the next reconnect needs a fresh login |
+| **One shared ingest key** | Every sender uses the same `INGEST_API_KEY`; there is no per-sender key or rotation yet |
+| **Web-log usernames** | Apache/Nginx parsing stores the attacked page (e.g. `/wp-login.php`) in `username`; reports label it as a page, but the schema is unchanged |
+| **Incident reduction depends on the data** | Demo database: 25 alerts → 23 incidents (8%, 19 unrelated attackers). AIT: 4 → 1 (75%, one multi-step attack). Do not quote the demo figure as the result |
 | **Live page demo fallback** | Must be visibly marked during evaluation |
 
 > **Legal note:** only analyse logs from systems you own or have written
 > permission to test.
 
-### 8.4 ⚠ Repository hygiene problems — fix these
+### 8.4 Repository hygiene problems — ✅ fixed 5 December 2026 (commit `e81acc4`)
+
+> Kept for the record. `.gitignore` now has separate `*.db` and `*.backup`
+> rules and the three files below are untracked. They remain in two old commits
+> (`b1f96c0`, `d0ea9ef`); `.env` was never committed.
 
 **1. The `.gitignore` is corrupted.** Line 31 reads:
 
@@ -1991,9 +2046,9 @@ trailing newline. **Neither pattern now works.**
 |---|---|
 | `.env` | ✅ ignored (line 17) — **the secret key is safe** |
 | `backend/Tuesday-WorkingHours.pcap_ISCX.csv` | ✅ ignored |
-| `backend/sentinelai.db` | ❌ **TRACKED IN GIT** |
-| `backend/auth.py.backup` | ❌ **TRACKED IN GIT** |
-| `backend/database.py.backup` | ❌ **TRACKED IN GIT** |
+| `backend/sentinelai.db` | ✅ untracked (`e81acc4`) |
+| `backend/auth.py.backup` | ✅ untracked (`e81acc4`) |
+| `backend/database.py.backup` | ✅ untracked (`e81acc4`) |
 
 The committed SQLite database contains user accounts and bcrypt password hashes.
 Hashes are not plaintext, but this still does not belong in a public repository.
@@ -2047,6 +2102,11 @@ git commit -m "Fix corrupted gitignore; untrack database and backup files"
 | `"use client";` on line 1 of any component | Below a comment → `Element type is invalid... but got: object` |
 | `integrity.css` 55 ms ↔ `integrity/page.js` `STEP_MS` | Animation and counter drift apart |
 | `report.py` `"ATT&amp;CK"` | reportlab treats `&` as an entity start |
+| `report.py` `_safe()` around every data value | Log text is attacker-controlled. Unescaped, one `<` crashed the PDF, `<link>` planted a phishing link, `<img>` made the server open its own files |
+| `auth.py` — no hard-coded `SECRET_KEY` fallback | The old fallback was public on GitHub; anyone could forge tokens |
+| `dependencies=[Depends(get_current_user)]` on the `ledger` and `incidents` routers | Router-level, so new routes there are protected by default |
+| `live.py` `require_ingest_key` (`secrets.compare_digest`) and the WebSocket first-message auth | Removing either reopens fake-event injection, data wipe or alert snooping |
+| `detection.py` `event_time=` passed to `_add_alert` | Without it every alert gets the detection-run time and incident timelines collapse |
 
 **Do not claim:**
 
@@ -2054,19 +2114,20 @@ git commit -m "Fix corrupted gitignore; untrack database and backup files"
 - any NLP accuracy figure — none has been measured
 - that `log_collector.py` works — it is untested and its schema does not match
 
-**Working with this user:** they are a beginner. Explain in simple English, one
-step at a time, with exact commands. **Give complete files rather than partial
-diffs** — pasting fragments has repeatedly caused syntax errors. Avoid
-unexplained jargon.
+**Working with this user:** they are a beginner. Explain each change in simple
+Bangla (10th-grade level), one step at a time, with exact commands. Re-check every
+change before handing it over (tests, then the running app). Prefer small,
+targeted edits to existing files; if the user must paste code, give whole files,
+never fragments. Commits and pushes are done with GitHub Desktop.
 
 ### 8.7 Logical next steps
 
 **Immediate hygiene (hours)**
 
-1. Fix `.gitignore` and untrack the database (§8.4)
+1. ~~Fix `.gitignore` and untrack the database (§8.4)~~ ✅ 5 Dec 2026
 2. Delete `live_detection.py` — it cannot run
-3. Add `Depends(get_current_user)` to the three unprotected endpoints
-4. Remove the pre-filled demo credentials from `app/page.js`
+3. ~~Add `Depends(get_current_user)` to the three unprotected endpoints~~ ✅ 5 Dec 2026 (plus `/incidents`, `/integrity`, live — §8.8)
+4. ~~Remove the pre-filled demo credentials from `app/page.js`~~ ✅ 5 Dec 2026
 5. Rewrite `README.md` to describe the real system
 6. Delete the stray `backend/package.json`, `package-lock.json`, `node_modules/`
 
@@ -2087,7 +2148,7 @@ unexplained jargon.
 12. **Log shipper agent** — the real path to live detection in a customer
     environment
 13. **Per-customer API keys + one Docker stack per customer** — required before
-    onboarding a second organisation
+    onboarding a second organisation (a single shared `INGEST_API_KEY` exists)
 14. **Wazuh connector** — build on `log_collector.WazuhConnector`; inherit
     Wazuh's detection maturity instead of competing with it
 15. **Field pilots** — the 2026 literature identifies *deployment realism* as the
@@ -2095,6 +2156,29 @@ unexplained jargon.
     research contribution
 
 ---
+
+### 8.8 December 2026 security and correctness pass (CSE 499B)
+
+Each change was tested before commit: syntax checks, the backend run against a
+copy of the real database, attack attempts against each fix, and a manual check
+in the running app.
+
+| # | Date | Change | Files | Why it mattered |
+|---|---|---|---|---|
+| 1 | 5 Dec | `.gitignore` repaired; database and `.backup` files untracked | `.gitignore` | The dev database with password hashes was going to GitHub |
+| 2 | 5 Dec | Login required on `/logs/count`, `/alerts`, `/alerts/{id}/explain`; demo credentials removed from the login page; dashboard sends the token | `main.py`, `app/page.js`, `app/dashboard/page.js` | Anyone could read every alert without logging in |
+| 3 | 5 Dec | PDF report verified with real data (no code change) | — | MVP feature 6 confirmed working |
+| 4 | 5 Dec | `detected_at` = log time of the attack's first event, not the detection-run time; `/alerts` returns it | `detection.py`, `ai_engine.py`, `main.py` | All 25 alerts had one identical timestamp; timelines were flat; ledger re-recorded every alert on each run. Detection results unchanged |
+| 5 | 5 Dec | Login required on all `/incidents` and `/integrity` routes (router level); Integrity page sends the token | `incidents.py`, `ledger.py`, `app/integrity/page.js` | Anyone could write to the evidence chain or read incidents |
+| 6 | 6 Dec | `SECRET_KEY` loaded from `.env`; hard-coded fallback removed; random key + warning if missing | `auth.py`, `requirements.txt` | Local runs were signing tokens with a key published on GitHub (forgeable logins) |
+| 7 | 7 Dec | `X-API-Key` on `/ingest/stream` and `/ingest/reset` (fail closed); login token as first WebSocket message; 1000-event and field-length limits | `live.py`, `app/live/page.js`, `docker-compose.yml` | Anyone could inject fake attacks, wipe the live window or watch alerts |
+| 8 | 7 Dec | New Incidents page (alerts → incidents → %, 15 min/1 h/6 h windows, timelines) | `app/incidents/*`, `NavBar.js` | The correlation result had no screen |
+| 9 | 7 Dec | All data in PDFs escaped (`_safe()`); log-time column and period; CSE 499B; web pages labelled as pages with correct advice; table widths | `report.py`, `explain.py`, `detection.py` | One `<` in a username crashed the report; injected links and markup appeared in it; "lock account '/wp-login.php'" was wrong advice |
+| 10 | 10 Dec | This documentation brought up to date | this file | Docs and code disagreed |
+
+**Open routes after this pass:** `/`, `/health`, `/auth/login`, `/auth/register`
+— intentionally public. Every other route needs a login token or, for machine
+ingest, the API key.
 
 ## Appendix — Related documents
 

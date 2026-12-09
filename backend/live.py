@@ -92,19 +92,46 @@ def _user_from_token(token: str):
     finally:
         db.close()
 
+
+def _token_expiry(token: str) -> Optional[float]:
+    """The token's expiry as a Unix timestamp, or None if it has none."""
+    try:
+        payload = jwt.decode(token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
+        exp = payload.get("exp")
+        return float(exp) if exp is not None else None
+    except Exception:
+        return None
+
+
+async def _close_expired(websocket: WebSocket) -> None:
+    """Tell the page its login has expired, then close with 1008.
+
+    The /live page treats 1008 as "log in again" and goes to the login screen
+    instead of switching to demo data.
+    """
+    try:
+        await websocket.send_text(json.dumps({"type": "error", "error": "unauthorized",
+                                              "reason": "session expired"}))
+        await websocket.close(code=1008)   # 1008 = policy violation (OWASP advice)
+    except Exception:
+        pass
+
 # ------------------------------------------------------------------ thresholds
-# Same numbers as detection.py. Keep them in sync until they are merged.
+# Shared with detection.py through thresholds.py, so the live feed and
+# uploaded logs always apply the same rules. thresholds.py also refuses to
+# start if WINDOW_SECONDS is shorter than the longest detector look-back
+# (a 900 s window once silently broke Impossible Travel).
+from thresholds import (
+    BRUTE_FORCE_FAILS, BRUTE_FORCE_WINDOW,
+    STUFFING_USERS, STUFFING_WINDOW,
+    SPRAY_USERS, SPRAY_WINDOW,
+    TRAVEL_WINDOW,
+    PORTSCAN_PORTS, PORTSCAN_WINDOW,
+    SUSPICIOUS_FAILS, SUSPICIOUS_WINDOW,
+    OFFHOURS_START, OFFHOURS_END,
+    WINDOW_SECONDS,               # how much history the window keeps
+)
 
-BRUTE_FORCE_FAILS, BRUTE_FORCE_WINDOW = 5, 60
-STUFFING_USERS, STUFFING_WINDOW = 5, 600
-SPRAY_USERS, SPRAY_WINDOW = 5, 600
-PORTSCAN_PORTS, PORTSCAN_WINDOW = 10, 120
-SUSPICIOUS_FAILS, SUSPICIOUS_WINDOW = 3, 900
-OFFHOURS_START, OFFHOURS_END = 0, 5
-
-# The window must be at least as long as the LONGEST detector needs.
-# Impossible Travel looks back 3600s, so a 900s window silently broke it.
-WINDOW_SECONDS = 3600         # how much history the window keeps
 DEDUP_SECONDS = 600           # one alert per (attack, subject) per 10 minutes
 
 MITRE = {
@@ -273,7 +300,7 @@ def detect_window(window: RollingWindow,
             ))
 
     # --- 5. impossible travel: one account, two countries, short window
-    travel = window.within(3600, ref)
+    travel = window.within(TRAVEL_WINDOW, ref)
     countries: Dict[str, set] = defaultdict(set)
     last_ip: Dict[str, str] = {}
     for e in travel:
@@ -511,6 +538,11 @@ async def ws_live(websocket: WebSocket) -> None:
             pass
         return
 
+    # A socket must not outlive the login that opened it (OWASP WebSocket
+    # Security Cheat Sheet: close connections when the session expires). Each
+    # wait below ends no later than the token's expiry time.
+    expires_at = _token_expiry(str(token))
+
     await websocket.send_text(json.dumps({"type": "auth_ok"}))
     _clients.append(websocket)
     try:
@@ -519,10 +551,23 @@ async def ws_live(websocket: WebSocket) -> None:
             "events_seen": WINDOW.total_seen,
         }))
         while True:
-            # The client does not send anything; this keeps the socket open
-            # and lets us notice a disconnect.
-            await asyncio.wait_for(websocket.receive_text(), timeout=3600)
-    except (WebSocketDisconnect, asyncio.TimeoutError, Exception):
+            # The client does not send anything; waiting here keeps the
+            # socket open and lets us notice a disconnect.
+            if expires_at is not None:
+                remaining = expires_at - datetime.now(timezone.utc).timestamp()
+                if remaining <= 0:
+                    if websocket in _clients:
+                        _clients.remove(websocket)   # stop alerts first
+                    await _close_expired(websocket)
+                    return
+                timeout = min(3600.0, remaining)
+            else:
+                timeout = 3600.0
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=timeout)
+            except asyncio.TimeoutError:
+                continue   # loop back: either the token expired, or keep waiting
+    except (WebSocketDisconnect, Exception):
         pass
     finally:
         if websocket in _clients:

@@ -29,7 +29,12 @@ export default function Home() {
         setMessage({ type: "ok", text: "Access granted. Redirecting…" });
         setTimeout(() => router.push("/dashboard"), 800);
       } else {
-        setMessage({ type: "err", text: data.detail || "Login failed." });
+        // 401 wrong password, 429 too many attempts (both send a sentence);
+        // 422 sends a list, which must not be put on screen as-is.
+        const text = typeof data.detail === "string"
+          ? data.detail
+          : "Please enter a valid email and password.";
+        setMessage({ type: "err", text });
       }
     } catch (err) {
       setMessage({ type: "err", text: "Cannot reach the server. Is the backend running?" });

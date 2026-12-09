@@ -25,8 +25,14 @@ export default function RegisterPage() {
       setMessage({ type: "err", text: "Please fill in all fields." });
       return;
     }
-    if (password.length < 6) {
-      setMessage({ type: "err", text: "Password must be at least 6 characters." });
+    // Same rules as the server (backend/schemas.py). The server checks them
+    // again, so these are only here to give a faster, friendlier message.
+    if (password.length < 8) {
+      setMessage({ type: "err", text: "Password must be at least 8 characters." });
+      return;
+    }
+    if (new TextEncoder().encode(password).length > 72) {
+      setMessage({ type: "err", text: "Password is too long: at most 72 bytes (about 72 English or 24 Bangla letters)." });
       return;
     }
 
@@ -46,9 +52,11 @@ export default function RegisterPage() {
 
       if (!res.ok) {
         // FastAPI sends validation errors as a list, plain errors as a string.
-        const detail = Array.isArray(data.detail)
-          ? "Please check the details you entered."
-          : data.detail || "Registration failed.";
+        // For a list, show the first reason in plain words.
+        const first = Array.isArray(data.detail) ? data.detail[0] : null;
+        const detail = first
+          ? String(first.msg || "Please check the details you entered.").replace(/^Value error, /, "")
+          : (typeof data.detail === "string" ? data.detail : "Registration failed.");
         setMessage({ type: "err", text: detail });
         return;
       }
@@ -146,7 +154,7 @@ export default function RegisterPage() {
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
               <input
                 type="password"
-                placeholder="At least 6 characters"
+                placeholder="At least 8 characters"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />

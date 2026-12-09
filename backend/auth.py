@@ -52,8 +52,22 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    """Check a typed password against the scrambled version in the database."""
-    return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+    """Check a typed password against the scrambled version in the database.
+
+    Returns False (never crashes) for passwords bcrypt cannot handle, such as
+    anything longer than 72 bytes.
+    """
+    try:
+        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+    except ValueError:
+        return False
+
+
+# A real bcrypt hash of a random password nobody knows. When a login names an
+# email that does not exist, we still check the password against this hash, so
+# a wrong email takes as long as a wrong password. Otherwise the response time
+# alone reveals which emails have accounts (measured: 283 ms vs 4 ms).
+DUMMY_PASSWORD_HASH = bcrypt.hashpw(secrets.token_bytes(16), bcrypt.gensalt()).decode("utf-8")
 
 
 # --- Login token (JWT) ---

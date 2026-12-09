@@ -11,7 +11,7 @@
 #   report.py     - PDF incident report builder
 # =============================================================================
 
-from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, Request, status, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
@@ -26,11 +26,13 @@ import report
 import schemas
 from database import Base, engine, get_db
 from auth import (
+    DUMMY_PASSWORD_HASH,
     hash_password,
     verify_password,
     create_access_token,
     get_current_user,
 )
+from login_guard import guard as login_guard
 
 # Create any database tables that do not exist yet.
 Base.metadata.create_all(bind=engine)
@@ -91,12 +93,37 @@ def register(user: schemas.UserCreate, db: Session = Depends(get_db)):
 
 
 @app.post("/auth/login", response_model=schemas.Token)
-def login(credentials: schemas.LoginRequest, db: Session = Depends(get_db)):
-    """Check the credentials and return a JWT access token if they are correct."""
+def login(credentials: schemas.LoginRequest, request: Request,
+          db: Session = Depends(get_db)):
+    """Check the credentials and return a JWT access token if they are correct.
+
+    Brute-force protection (login_guard.py): after 5 wrong passwords for one
+    email from one IP, or 30 from one IP in total, within 15 minutes, that
+    source gets 429 Too Many Requests for 15 minutes.
+    """
+    client_ip = request.client.host if request.client else "unknown"
+
+    wait = login_guard.seconds_blocked(client_ip, credentials.email)
+    if wait:
+        minutes = max(1, (wait + 59) // 60)
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many failed login attempts. Try again in {minutes} minute"
+                   f"{'' if minutes == 1 else 's'}.",
+            headers={"Retry-After": str(wait)},
+        )
+
     user = db.query(models.User).filter(models.User.email == credentials.email).first()
-    if not user or not verify_password(credentials.password, user.password_hash):
+    # Always run one bcrypt check, even for an unknown email, so both cases take
+    # the same time and the response time does not reveal which emails exist.
+    password_ok = verify_password(
+        credentials.password, user.password_hash if user else DUMMY_PASSWORD_HASH
+    )
+    if not user or not password_ok:
+        login_guard.record_failure(client_ip, credentials.email)
         raise HTTPException(status_code=401, detail="Incorrect email or password")
 
+    login_guard.record_success(client_ip, credentials.email)
     token = create_access_token(user.id)
     return {"access_token": token, "token_type": "bearer"}
 

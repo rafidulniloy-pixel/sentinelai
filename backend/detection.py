@@ -19,21 +19,17 @@ from sqlalchemy.orm import Session
 import models
 
 # --- Tunable thresholds ------------------------------------------------------
-BRUTE_FORCE_FAILS = 5        # >= this many failed logins...
-BRUTE_FORCE_WINDOW = 60      # ...within this many seconds, same IP + account
-STUFFING_USERS = 5           # >= this many DIFFERENT usernames failed...
-STUFFING_WINDOW = 600        # ...within 10 minutes, same IP
-SPRAY_USERS = 5              # same password tried on >= this many accounts...
-SPRAY_WINDOW = 600           # ...within 10 minutes
-TRAVEL_WINDOW = 3600         # two-country logins within 60 minutes
-PORTSCAN_PORTS = 10          # >= this many distinct ports...
-PORTSCAN_WINDOW = 120        # ...within 2 minutes, same IP
-
-# --- Lower-severity thresholds ----------------------------------------------
-SUSPICIOUS_FAILS = 3         # >= this many failed logins...
-SUSPICIOUS_WINDOW = 900      # ...within 15 minutes (too slow to be brute force)
-OFFHOURS_START = 0           # successful logins between these hours are
-OFFHOURS_END = 5             # outside normal working time
+# Defined once in thresholds.py and shared with live.py, so uploaded logs and
+# the live feed always use the same rules. Change them there, not here.
+from thresholds import (
+    BRUTE_FORCE_FAILS, BRUTE_FORCE_WINDOW,
+    STUFFING_USERS, STUFFING_WINDOW,
+    SPRAY_USERS, SPRAY_WINDOW,
+    TRAVEL_WINDOW,
+    PORTSCAN_PORTS, PORTSCAN_WINDOW,
+    SUSPICIOUS_FAILS, SUSPICIOUS_WINDOW,
+    OFFHOURS_START, OFFHOURS_END,
+)
 
 
 def _is_web_page(user) -> bool:
