@@ -112,6 +112,7 @@ export default function LivePage() {
   const timerRef = useRef(null);
   const idxRef = useRef(0);
   const seqRef = useRef(0);
+  const demoRanRef = useRef(false);
 
   useEffect(() => { pausedRef.current = paused; }, [paused]);
 
@@ -132,7 +133,11 @@ export default function LivePage() {
       demo: !!isDemo,
       fresh: true,
     };
-    setAlerts((prev) => [a, ...prev].slice(0, MAX_FEED));
+    // The same alert can arrive twice (catch-up history right after a live
+    // message). Server alerts carry a stable "live-N" id, so skip repeats.
+    setAlerts((prev) =>
+      raw.id && prev.some((x) => x.id === raw.id) ? prev : [a, ...prev].slice(0, MAX_FEED)
+    );
     setTimeout(() => {
       setAlerts((prev) => prev.map((x) => (x.id === a.id ? { ...x, fresh: false } : x)));
     }, 1200);
@@ -145,6 +150,7 @@ export default function LivePage() {
 
   const startDemo = useCallback(() => {
     setStatus("demo");
+    demoRanRef.current = true;
     if (timerRef.current) return;
     const step = () => {
       const base = REPLAY[idxRef.current % REPLAY.length];
@@ -165,71 +171,146 @@ export default function LivePage() {
     timerRef.current = setTimeout(step, 700);
   }, [push, addTicks]);
 
-  useEffect(() => {
-    let dead = false;
-    let sock;
+  // Demo data and real data must never be shown together. Called the moment
+  // the engine accepts our login: stop the replay and drop everything it made.
+  const stopDemo = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    if (demoRanRef.current) {
+      demoRanRef.current = false;
+      setAlerts((prev) => prev.filter((a) => !a.demo));
+      setTicks([]);
+    }
+  }, []);
 
-    try {
-      sock = new WebSocket(WS_URL);
+  // Catch-up after (re)connecting: add the server's recent alerts that are not
+  // on screen yet. The server sends them oldest first.
+  const mergeHistory = useCallback((list) => {
+    if (pausedRef.current || !Array.isArray(list) || list.length === 0) return;
+    setAlerts((prev) => {
+      const have = new Set(prev.map((a) => a.id));
+      const missing = list
+        .filter((a) => a && a.id && !have.has(a.id))
+        .map((a) => ({ hits: 1, ...a, demo: false, fresh: false }));
+      if (missing.length === 0) return prev;
+      return [...missing, ...prev]
+        .sort((x, y) => String(y.detected_at || "").localeCompare(String(x.detected_at || "")))
+        .slice(0, MAX_FEED);
+    });
+  }, []);
+
+  // ---------------------------------------------------------- connection
+  //
+  // How a lost connection is handled (WebSocket close codes, RFC 6455):
+  //   * 1008 = the server rejected our login. Retrying cannot fix that, so go
+  //     to the login page.
+  //   * Anything else (server restart 1012, network drop 1006, ...) is
+  //     temporary: retry after 1 s, 2 s, 4 s ... up to 30 s, each +/-20 %
+  //     random so many open pages do not all retry at the same instant.
+  //
+  // Honesty rule: once this page has shown LIVE data, a lost connection shows
+  // "Reconnecting" and keeps the real alerts. Demo data appears only if the
+  // engine has never been reached, is labelled as such, and is removed the
+  // moment the engine answers.
+  useEffect(() => {
+    let dead = false;        // page closed, or sent to the login page
+    let sock = null;
+    let attempt = 0;
+    let retryTimer = null;
+    let everLive = false;    // reached "live" at least once on this page
+
+    const toLogin = () => {
+      dead = true;
+      localStorage.removeItem("token");
+      window.location.href = "/";
+    };
+
+    const scheduleRetry = () => {
+      if (dead) return;
+      const base = Math.min(1000 * 2 ** attempt, 30000);
+      const delay = Math.round(base * (0.8 + Math.random() * 0.4));
+      attempt += 1;
+      retryTimer = setTimeout(connect, delay);
+    };
+
+    const lost = () => {
+      if (dead) return;
+      if (everLive) setStatus("reconnecting");
+      else startDemo();
+      scheduleRetry();
+    };
+
+    function connect() {
+      if (dead) return;
+      let settled = false;                       // one lost() per socket
+      const once = () => (settled ? false : (settled = true));
+      let s;
+      try {
+        s = new WebSocket(WS_URL);
+      } catch (e) {
+        if (once()) lost();
+        return;
+      }
+      sock = s;
+
       const bail = setTimeout(() => {
-        if (sock.readyState !== 1) {
-          try { sock.close(); } catch (e) {}
-          if (!dead) startDemo();
+        if (s.readyState !== 1) {
+          try { s.close(); } catch (e) {}
+          if (once()) lost();
         }
       }, 2500);
 
       // The server only sends alerts after it has checked our login token,
       // so the token goes out as the very first message.
-      sock.onopen = () => {
+      s.onopen = () => {
         clearTimeout(bail);
         const token = localStorage.getItem("token");
-        if (!token) {
-          dead = true;
-          window.location.href = "/";
-          return;
-        }
-        sock.send(JSON.stringify({ type: "auth", token }));
+        if (!token) { toLogin(); return; }
+        s.send(JSON.stringify({ type: "auth", token }));
       };
 
-      sock.onmessage = (ev) => {
+      s.onmessage = (ev) => {
         try {
           const m = JSON.parse(ev.data);
-          if (m.type === "auth_ok" && !dead) setStatus("live");
+          if (m.type === "auth_ok" && !dead) {
+            attempt = 0;
+            everLive = true;
+            stopDemo();
+            setStatus("live");
+            return;
+          }
           if (m.type === "error" && m.error === "unauthorized") {
             // Token missing or expired: log in again instead of showing
             // demo data that could be mistaken for real detections.
-            dead = true;
-            localStorage.removeItem("token");
-            window.location.href = "/";
+            toLogin();
             return;
           }
+          if (m.type === "history") mergeHistory(m.alerts);
           if (m.type === "alert") push(m.alert, false);
           if (m.type === "stats" && typeof m.events_seen === "number") setSeen(m.events_seen);
           if (m.type === "events") addTicks(m.events);
         } catch (e) {}
       };
 
-      sock.onerror = () => { clearTimeout(bail); if (!dead) startDemo(); };
-      sock.onclose = (ev) => {
+      // A close event always follows an error, so both are handled in onclose.
+      s.onerror = () => {};
+      s.onclose = (ev) => {
         clearTimeout(bail);
-        if (ev && ev.code === 1008) {          // closed by the server: not logged in
-          dead = true;
-          window.location.href = "/";
-          return;
-        }
-        if (!dead) startDemo();
+        if (ev && ev.code === 1008) { toLogin(); return; }
+        if (once()) lost();
       };
-    } catch (e) {
-      startDemo();
     }
+
+    connect();
 
     return () => {
       dead = true;
+      if (retryTimer) clearTimeout(retryTimer);
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = null;
       try { if (sock) sock.close(); } catch (e) {}
     };
-  }, [push, addTicks, startDemo]);
+  }, [push, addTicks, startDemo, stopDemo, mergeHistory]);
 
   const counts = { high: 0, medium: 0, low: 0 };
   alerts.forEach((a) => { counts[band(a.risk_score)] += 1; });
@@ -252,13 +333,15 @@ export default function LivePage() {
           </p>
         </div>
 
-        <div className={`lv-status lv-status--${status}`}>
+        <div className={`lv-status lv-status--${status === "reconnecting" ? "connecting" : status}`}>
           <span className="lv-beacon" aria-hidden="true" />
           <span>
             {status === "live"
               ? "Live — engine connected"
               : status === "demo"
               ? "Demo replay"
+              : status === "reconnecting"
+              ? "Reconnecting…"
               : "Connecting"}
           </span>
         </div>
@@ -281,8 +364,17 @@ export default function LivePage() {
       {status === "demo" && (
         <div className="lv-banner" role="status">
           <b>Demo replay.</b> The detection engine is not reachable, so this page is
-          replaying a recorded attack sequence. Start the backend and refresh for live
-          detection.
+          replaying a recorded attack sequence. It keeps trying in the background and
+          switches to live detection, removing the demo alerts, as soon as the engine
+          answers.
+        </div>
+      )}
+
+      {status === "reconnecting" && (
+        <div className="lv-banner" role="status">
+          <b>Reconnecting.</b> The connection to the detection engine was lost. The
+          alerts below are real; anything detected meanwhile will appear as soon as the
+          connection is back.
         </div>
       )}
 

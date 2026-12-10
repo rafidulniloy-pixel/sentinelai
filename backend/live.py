@@ -231,9 +231,64 @@ class RollingWindow:
 
 # -------------------------------------------------------------- the detectors
 
+# --------------------------------------------------- event normalisation
+#
+# Every detector below needs two answers about an event: is it a LOGIN, and
+# did it SUCCEED or FAIL? This is the same split that Elastic (ECS:
+# event.category=authentication + event.outcome) and OCSF use: translate each
+# source's own words into one small vocabulary when the event ARRIVES, then
+# let every detector read only that vocabulary.
+#
+# Before December 2026 each detector guessed from the raw `status` text. That
+# missed the parser's own format (login_failed + "bad_password" / "HTTP 401"),
+# so Brute Force, Spraying, Stuffing and Suspicious Failed Logins never fired
+# on real logs; it also counted firewall "denied" connections as failed logins
+# (false Brute Force) and failed logins from abroad as Impossible Travel.
+
+FAILURE_WORDS = {"fail", "failed", "failure", "denied", "invalid", "rejected",
+                 "unauthorized", "bad_password", "wrong_password",
+                 "http 401", "http 403", "401", "403"}
+SUCCESS_WORDS = {"success", "succeeded", "ok", "accepted", "allowed",
+                 "http 200", "200"}
+AUTH_HINTS = ("login", "logon", "signin", "sign_in", "auth")
+
+
+def auth_outcome(event_type: Optional[str], status: Optional[str]) -> Optional[str]:
+    """'failure', 'success', or None when the event is not a login.
+
+    1. The parser's own types decide first (same rule as detection.py).
+    2. Other senders: the event_type must name a login (e.g. "login",
+       "ssh_login", "authentication"); then the status says how it went.
+    3. Anything else -- a network connection, a firewall deny, an event with
+       no type -- is NOT a login, whatever its status says.
+    """
+    kind = (event_type or "").strip().lower()
+    word = (status or "").strip().lower()
+    if kind == "login_failed":
+        return "failure"
+    if kind == "login_success":
+        return "success"
+    if kind and any(hint in kind for hint in AUTH_HINTS):
+        if word in FAILURE_WORDS:
+            return "failure"
+        if word in SUCCESS_WORDS:
+            return "success"
+    return None
+
+
+def _outcome(e: Dict[str, Any]) -> Optional[str]:
+    # Set once at ingest; worked out here for events that skipped ingest.
+    if "auth" in e:
+        return e["auth"]
+    return auth_outcome(e.get("event_type"), e.get("status"))
+
+
 def _failed(e: Dict[str, Any]) -> bool:
-    status = (e.get("status") or "").lower()
-    return status in {"fail", "failed", "failure", "denied", "invalid"}
+    return _outcome(e) == "failure"
+
+
+def _login_ok(e: Dict[str, Any]) -> bool:
+    return _outcome(e) == "success"
 
 
 def detect_window(window: RollingWindow,
@@ -305,7 +360,9 @@ def detect_window(window: RollingWindow,
     last_ip: Dict[str, str] = {}
     for e in travel:
         user, country = e.get("username"), e.get("country")
-        if user and country:
+        # Only SUCCESSFUL sign-ins: failed guesses from abroad do not mean the
+        # account was used from two places (same rule as detection.py).
+        if user and country and _login_ok(e):
             countries[user].add(country)
             last_ip[user] = e["source_ip"]
     for user, seen in countries.items():
@@ -363,9 +420,7 @@ def detect_window(window: RollingWindow,
     # Only real sign-ins count. Without the event_type guard, a port scan's
     # successful TCP connects at 3am each produced their own Low alert.
     for e in ([new_event] if new_event else []):
-        status = (e.get("status") or "").lower()
-        kind = (e.get("event_type") or "login").lower()
-        if status in {"success", "ok", "accepted"} and "login" in kind:
+        if _login_ok(e):
             hour = e["ts"].hour
             if OFFHOURS_START <= hour < OFFHOURS_END:
                 found.append(_alert(
@@ -412,6 +467,13 @@ _last_fired: Dict[tuple, datetime] = {}
 _hit_counts: Dict[tuple, int] = defaultdict(int)
 _clients: List[WebSocket] = []
 _alert_seq = 0
+
+# The most recent alerts, so a page that opens (or reconnects) after an alert
+# fired still sees it. Bounded, so memory can never grow without limit.
+# Sent ONLY to a socket that has passed the login check. Cleared by
+# /ingest/reset. In memory, like the rest of this module.
+HISTORY_SIZE = 50
+_recent_alerts: Deque[Dict[str, Any]] = deque(maxlen=HISTORY_SIZE)
 
 
 # Attacks that silence the low-severity "Suspicious Failed Logins" for the
@@ -477,12 +539,14 @@ async def ingest_stream(batch: StreamBatch) -> Dict[str, Any]:
     for item in batch.events:
         event = item.model_dump()
         event["ts"] = _parse_time(event.pop("event_time", None))
+        event["auth"] = auth_outcome(event.get("event_type"), event.get("status"))
         WINDOW.add(event)
         # Evaluate per event. Evaluating per batch skipped attacks that
         # completed early inside the batch -- caught in rehearsal.
         fresh.extend(_dedup(detect_window(WINDOW, event)))
 
     for alert in fresh:
+        _recent_alerts.append(alert)
         await _broadcast({"type": "alert", "alert": alert})
 
     await _broadcast({"type": "stats", "events_seen": WINDOW.total_seen})
@@ -550,6 +614,13 @@ async def ws_live(websocket: WebSocket) -> None:
             "type": "stats",
             "events_seen": WINDOW.total_seen,
         }))
+        # Catch-up: alerts that fired while this page was closed or
+        # reconnecting, oldest first. Each keeps its "live-N" id, so the page
+        # can skip any it already shows.
+        await websocket.send_text(json.dumps({
+            "type": "history",
+            "alerts": list(_recent_alerts),
+        }))
         while True:
             # The client does not send anything; waiting here keeps the
             # socket open and lets us notice a disconnect.
@@ -581,4 +652,5 @@ async def ingest_reset() -> Dict[str, str]:
     WINDOW = RollingWindow()
     _last_fired.clear()
     _hit_counts.clear()
+    _recent_alerts.clear()
     return {"status": "reset"}
