@@ -1,10 +1,26 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+
+const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export default function NavBar() {
   const router = useRouter();
   const pathname = usePathname();
+
+  // Show the Admin button only to administrators. This is only about what to
+  // SHOW: the server checks the role again on every /admin request, so hiding
+  // or un-hiding this button cannot give anyone admin power.
+  const [isAdmin, setIsAdmin] = useState(false);
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    fetch(`${API}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((me) => setIsAdmin(Boolean(me && me.role === "admin")))
+      .catch(() => setIsAdmin(false));
+  }, []);
 
   function logout() {
     localStorage.removeItem("token");
@@ -77,6 +93,20 @@ export default function NavBar() {
           </svg>
           Integrity
         </button>
+
+        {isAdmin && (
+          <button
+            className={`navlink ${pathname === "/admin" ? "on" : ""}`}
+            onClick={() => router.push("/admin")}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <circle cx="9" cy="8" r="3.5" />
+              <path d="M2.5 20a6.5 6.5 0 0 1 13 0" />
+              <path d="M19 8v6M16 11h6" />
+            </svg>
+            Admin
+          </button>
+        )}
       </div>
 
       <div className="navright">

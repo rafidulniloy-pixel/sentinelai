@@ -11,6 +11,8 @@
 #   report.py     - PDF incident report builder
 # =============================================================================
 
+import os
+
 from fastapi import FastAPI, Depends, HTTPException, Request, status, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
@@ -37,6 +39,11 @@ from login_guard import guard as login_guard
 # Create any database tables that do not exist yet.
 Base.metadata.create_all(bind=engine)
 
+# Add the Admin-panel columns to an older database and make sure an active
+# administrator exists (migrations.py explains each step).
+from migrations import upgrade_schema
+upgrade_schema(engine)
+
 app = FastAPI(
     title="SentinelAI API",
     description="AI-Powered Security Operations Assistant.",
@@ -46,7 +53,15 @@ app = FastAPI(
 # Allow our Next.js frontend (port 3000) to call this backend.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    # Comma-separated list. Default works both for normal development
+    # (localhost:3000) and for the Caddy demo setup (sentinelai.internal).
+    allow_origins=[
+        o.strip()
+        for o in os.getenv(
+            "ALLOWED_ORIGINS", "http://localhost:3000,https://sentinelai.internal"
+        ).split(",")
+        if o.strip()
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -76,15 +91,26 @@ def health_check():
 @app.post("/auth/register", response_model=schemas.UserOut,
           status_code=status.HTTP_201_CREATED)
 def register(user: schemas.UserCreate, db: Session = Depends(get_db)):
-    """Create a new account. The password is hashed, never stored in plain text."""
-    existing = db.query(models.User).filter(models.User.email == user.email).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="Email already registered")
+    """Create the FIRST account, which becomes the administrator.
+
+    Registration is closed once any account exists (OWASP: deny by default).
+    After that, an administrator creates accounts on the Admin page. This
+    check comes BEFORE the "email already registered" check, so a stranger
+    cannot use this form to find out which emails have accounts.
+    The password is hashed, never stored in plain text.
+    """
+    if db.query(models.User.id).first() is not None:
+        raise HTTPException(
+            status_code=403,
+            detail="Registration is closed. Ask your SentinelAI administrator "
+                   "to create an account for you.",
+        )
 
     new_user = models.User(
         full_name=user.full_name,
         email=user.email,
         password_hash=hash_password(user.password),
+        role=models.ROLE_ADMIN,
     )
     db.add(new_user)
     db.commit()
@@ -123,8 +149,15 @@ def login(credentials: schemas.LoginRequest, request: Request,
         login_guard.record_failure(client_ip, credentials.email)
         raise HTTPException(status_code=401, detail="Incorrect email or password")
 
+    # Only said AFTER the correct password, so it reveals nothing to a guesser.
+    if not user.is_active:
+        raise HTTPException(
+            status_code=403,
+            detail="This account has been disabled. Ask your SentinelAI administrator.",
+        )
+
     login_guard.record_success(client_ip, credentials.email)
-    token = create_access_token(user.id)
+    token = create_access_token(user.id, user.session_version)
     return {"access_token": token, "token_type": "bearer"}
 
 
@@ -297,3 +330,7 @@ app.include_router(ledger_router)
 
 from incidents import router as incidents_router
 app.include_router(incidents_router)
+
+from admin import router as admin_router, public_router as admin_public_router
+app.include_router(admin_router)
+app.include_router(admin_public_router)

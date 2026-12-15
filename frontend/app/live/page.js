@@ -116,6 +116,27 @@ export default function LivePage() {
 
   useEffect(() => { pausedRef.current = paused; }, [paused]);
 
+  // Clear the feed everywhere, not just in this browser. The old button only
+  // emptied the local list, so a page refresh replayed the server's recent-alert
+  // history and the alerts came back. This also tells the server to clear that
+  // history (POST /live/clear), so the feed stays empty after a refresh. The
+  // database and the evidence ledger are NOT touched; only the live view is.
+  const clearFeed = useCallback(async () => {
+    setAlerts([]);
+    setTicks([]);
+    setSeen(0);
+    setOpenId(null);
+    try {
+      const token = localStorage.getItem("token");
+      if (token) {
+        await fetch(`${API}/live/clear`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+      }
+    } catch (e) { /* best effort: the local view is already cleared */ }
+  }, []);
+
   // keep the "12s ago" labels honest
   useEffect(() => {
     const t = setInterval(() => redraw((n) => n + 1), 1000);
@@ -286,6 +307,7 @@ export default function LivePage() {
             return;
           }
           if (m.type === "history") mergeHistory(m.alerts);
+          if (m.type === "cleared") { setAlerts([]); setTicks([]); setSeen(0); setOpenId(null); }
           if (m.type === "alert") push(m.alert, false);
           if (m.type === "stats" && typeof m.events_seen === "number") setSeen(m.events_seen);
           if (m.type === "events") addTicks(m.events);
@@ -431,7 +453,7 @@ export default function LivePage() {
           >
             {paused ? "Resume" : "Pause"}
           </button>
-          <button type="button" className="lv-btn" onClick={() => setAlerts([])}>
+          <button type="button" className="lv-btn" onClick={clearFeed}>
             Clear
           </button>
         </div>

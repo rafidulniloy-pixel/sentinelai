@@ -41,3 +41,8 @@ uploads/
 
 eval/events.jsonl
 eval/results/
+
+# One SentinelAI per client (scripts/new_client.py). These files hold each
+# client's passwords and keys -- never commit them. clients/README.md is kept.
+clients/*.env
+clients/*.caddy

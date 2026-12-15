@@ -5,7 +5,7 @@ import AlertCharts from "../AlertCharts";
 import NavBar from "../NavBar";
 
 // Address of our FastAPI backend.
-const API = "http://localhost:8000";
+const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export default function Dashboard() {
   const router = useRouter();

@@ -1,9 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 // Address of our FastAPI backend.
-const API = "http://localhost:8000";
+const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -14,6 +14,18 @@ export default function RegisterPage() {
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState(null);   // success or error feedback
   const [loading, setLoading] = useState(false);
+
+  // Self-registration is open only until the first account exists; that
+  // first account becomes the administrator. After that the server refuses
+  // every registration (403), and this page says so instead of showing a
+  // form that cannot work. null = still checking.
+  const [regOpen, setRegOpen] = useState(null);
+  useEffect(() => {
+    fetch(`${API}/auth/registration-status`)
+      .then((res) => (res.ok ? res.json() : { open: true }))
+      .then((data) => setRegOpen(Boolean(data.open)))
+      .catch(() => setRegOpen(true));   // server down: the form shows its own error
+  }, []);
 
   // --- Create the account, then log the new user straight in ----------------
   async function handleRegister(e) {
@@ -120,7 +132,24 @@ export default function RegisterPage() {
           </svg>
 
           <h2>Request access</h2>
-          <p className="s">Create an account to use the operations console</p>
+          {regOpen === false ? (
+            <>
+              <p className="s">
+                Accounts are created by your SentinelAI administrator. Ask them
+                to add you on the Admin page; they will give you your password.
+              </p>
+              <p className="foot">
+                Already have an account?{" "}
+                <a onClick={() => router.push("/")}>Sign in</a>
+              </p>
+            </>
+          ) : (
+          <>
+          <p className="s">
+            {regOpen
+              ? "First account on this installation: you will be its administrator"
+              : "Create an account to use the operations console"}
+          </p>
 
           <div className="field">
             <label>Full name</label>
@@ -172,6 +201,8 @@ export default function RegisterPage() {
             Already registered?{" "}
             <a onClick={() => router.push("/")}>Sign in</a>
           </p>
+          </>
+          )}
         </form>
       </div>
     </>

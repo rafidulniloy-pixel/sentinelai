@@ -3,8 +3,12 @@
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional, Tuple
+import logging
 import os
 import secrets
+import threading
+import time
 import warnings
 import bcrypt
 import jwt
@@ -71,11 +75,44 @@ DUMMY_PASSWORD_HASH = bcrypt.hashpw(secrets.token_bytes(16), bcrypt.gensalt()).d
 
 
 # --- Login token (JWT) ---
-def create_access_token(user_id: int) -> str:
-    """Make a signed token that proves who the user is, valid for 60 minutes."""
+def create_access_token(user_id: int, session_version: int = 0) -> str:
+    """Make a signed token that proves who the user is, valid for 60 minutes.
+
+    "ver" is the user's session_version when the token was made. When an
+    admin resets the password or disables the account, the number in the
+    database goes up and every older token stops working (user_from_token).
+    """
     expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    payload = {"sub": str(user_id), "exp": expire}
+    payload = {"sub": str(user_id), "exp": expire, "ver": int(session_version or 0)}
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def check_token(db: Session, token: str) -> Tuple[Optional[models.User], str]:
+    """Return (user, "") for a usable token, or (None, reason) if it is not.
+
+    One place for every token check, used by normal requests (get_current_user)
+    and by the live WebSocket (live.py). A token is usable only if:
+      * the signature is ours and it has not expired,
+      * the account still exists and is not disabled,
+      * it was made after the last password reset / disable (session_version).
+    The role is NOT stored in the token: it is read from the database on every
+    request, so a role change takes effect immediately.
+    """
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id = int(payload.get("sub"))
+        token_version = int(payload.get("ver", 0))
+    except Exception:
+        return None, "Invalid or expired token"
+
+    user = db.query(models.User).filter(models.User.id == user_id).first()
+    if user is None:
+        return None, "User not found"
+    if not user.is_active:
+        return None, "This account has been disabled. Ask your SentinelAI administrator."
+    if token_version != int(user.session_version or 0):
+        return None, "Your session has ended. Please sign in again."
+    return user, ""
 
 
 # --- "Who is logged in?" check for protected routes ---
@@ -87,20 +124,54 @@ def get_current_user(
     db: Session = Depends(get_db),
 ) -> models.User:
     """Read the token, confirm it's valid, and return the matching user."""
-    token = credentials.credentials
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        user_id = int(payload.get("sub"))
-    except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-        )
-
-    user = db.query(models.User).filter(models.User.id == user_id).first()
+    user, reason = check_token(db, credentials.credentials)
     if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=reason)
     return user
+
+
+# --- "Is this user an administrator?" check for the Admin page -------------
+# OWASP: access control must be enforced on the SERVER, on every request, and
+# deny by default. Hiding the Admin button in the browser is only cosmetic;
+# this check is what actually protects /admin/... .
+log = logging.getLogger("sentinelai.auth")
+
+_DENIED_LOG_EVERY = 60          # seconds: at most one audit row per user per minute
+_last_denied: dict = {}
+_denied_lock = threading.Lock()
+
+
+def _should_record_denial(user_id: int) -> bool:
+    now = time.monotonic()
+    with _denied_lock:
+        last = _last_denied.get(user_id)
+        if last is not None and now - last < _DENIED_LOG_EVERY:
+            return False
+        if len(_last_denied) > 10_000:      # memory cap
+            _last_denied.clear()
+        _last_denied[user_id] = now
+        return True
+
+
+def require_admin(
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> models.User:
+    """Allow the request only for an active administrator; otherwise 403."""
+    if user.role == models.ROLE_ADMIN:
+        return user
+    log.warning("Refused admin access for %s (role=%s)", user.email, user.role)
+    if _should_record_denial(user.id):
+        try:
+            db.add(models.AuditEvent(
+                actor_email=user.email,
+                action="admin_access_denied",
+                detail="A non-admin account tried to use the Admin page.",
+            ))
+            db.commit()
+        except Exception:
+            db.rollback()   # never let logging failure change the answer
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Administrator access required",
+    )

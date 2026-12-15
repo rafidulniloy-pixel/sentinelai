@@ -1,0 +1,38 @@
+# SentinelAI - local HTTPS with professional names (demo setup)
+# -------------------------------------------------------------
+# Caddy is a reverse proxy: it gives each service a name and a padlock.
+#   https://sentinelai.internal      -> dashboard (Next.js, port 3000)
+#   https://api.sentinelai.internal  -> backend   (FastAPI, port 8000)
+#   https://tripnest.internal        -> demo site (port 8080)
+#
+# "tls internal"  = certificates come from Caddy's own local authority.
+# "bind 127.0.0.1 [::1]" = these names work ONLY on this computer;
+#   other devices on the same Wi-Fi/hotspot cannot open them.
+# The attacker PC still attacks TripNest directly at <Mac-IP>:8080,
+# so the live attack path does not change.
+#
+# Run from this folder:   caddy run
+# Setup steps:            see CADDY_SETUP.md
+
+sentinelai.internal {
+	bind 127.0.0.1 [::1]
+	tls internal
+	reverse_proxy localhost:3000
+}
+
+api.sentinelai.internal {
+	bind 127.0.0.1 [::1]
+	tls internal
+	reverse_proxy localhost:8000
+}
+
+tripnest.internal {
+	bind 127.0.0.1 [::1]
+	tls internal
+	reverse_proxy localhost:8080
+}
+
+# One block per client SentinelAI, written by scripts/new_client.py into
+# clients/<name>.caddy. If there are no client files yet, Caddy simply skips
+# this line (an empty match is not an error).
+import clients/*.caddy

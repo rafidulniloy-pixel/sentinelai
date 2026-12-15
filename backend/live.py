@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 import auth          # importing auth also loads sentinelai/.env
 import models
 from database import SessionLocal
+import ledger       # tamper-evident alert ledger (ledger.py)
 
 router = APIRouter()
 
@@ -59,6 +60,7 @@ router = APIRouter()
 MIN_KEY_LENGTH = 32          # shorter keys are too easy to guess
 MAX_BATCH_EVENTS = 1000      # one request cannot flood the rolling window
 WS_AUTH_TIMEOUT = 5          # seconds the browser has to send its token
+ACCOUNT_RECHECK_SECONDS = 60.0   # how often an open socket re-checks its account
 
 
 def require_ingest_key(x_api_key: Optional[str] = Header(default=None)) -> None:
@@ -80,15 +82,15 @@ def require_ingest_key(x_api_key: Optional[str] = Header(default=None)) -> None:
 
 
 def _user_from_token(token: str):
-    """Return the user a login token belongs to, or None if it is not valid."""
-    try:
-        payload = jwt.decode(token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
-        user_id = int(payload.get("sub"))
-    except Exception:
-        return None
+    """Return the user a login token belongs to, or None if it is not valid.
+
+    Uses the same check as every other page (auth.check_token), so a disabled
+    account or a token from before a password reset is refused here too.
+    """
     db = SessionLocal()
     try:
-        return db.query(models.User).filter(models.User.id == user_id).first()
+        user, _reason = auth.check_token(db, token)
+        return user
     finally:
         db.close()
 
@@ -530,6 +532,59 @@ async def _broadcast(payload: Dict[str, Any]) -> None:
             _clients.remove(ws)
 
 
+# ------------------------------------------------------ saving live alerts
+#
+# Live alerts used to exist only in memory, so the Dashboard, Incidents page,
+# PDF report and Integrity ledger (which all read the database) never saw
+# them. Each NEW alert (after deduplication) is now also written to the
+# alerts table and chained into the tamper-evident ledger, so a live attack
+# leaves permanent evidence. Evidence text starts with "[LIVE]" so a report
+# shows where each alert came from.
+#
+# A database problem must never stop the live feed: an error is printed and
+# the alert is still shown on /live.
+
+# live.py and explain.py use different names for one attack; explain.py holds
+# the MITRE details and plain-English text, so saved alerts use its name.
+_EXPLAIN_NAME = {"Brute Force": "Brute Force Attack"}
+
+
+def _risk_level(score: int) -> str:
+    """Same bands as detection.py: High 71-100, Medium 31-70, Low 0-30."""
+    if score >= 71:
+        return "High"
+    if score >= 31:
+        return "Medium"
+    return "Low"
+
+
+def _save_alerts(alerts: List[Dict[str, Any]]) -> None:
+    if not alerts:
+        return
+    db = SessionLocal()
+    try:
+        for a in alerts:
+            row = models.Alert(
+                attack_type=_EXPLAIN_NAME.get(a["attack_type"], a["attack_type"]),
+                source_ip=a["source_ip"],
+                username=a.get("username"),
+                risk_level=_risk_level(a["risk_score"]),
+                risk_score=a["risk_score"],
+                evidence=f"[LIVE] {a['evidence']}",
+                recommendation=a.get("action"),
+                detected_at=datetime.now(),     # local clock, like uploaded logs
+            )
+            db.add(row)
+            db.commit()
+            db.refresh(row)
+            ledger.record_alert(db, row)        # skips repeats by itself
+    except Exception as exc:
+        db.rollback()
+        print(f"[live] could not save alert to the database: {exc}")
+    finally:
+        db.close()
+
+
 # ------------------------------------------------------------------ endpoints
 
 @router.post("/ingest/stream", dependencies=[Depends(require_ingest_key)])
@@ -548,6 +603,9 @@ async def ingest_stream(batch: StreamBatch) -> Dict[str, Any]:
     for alert in fresh:
         _recent_alerts.append(alert)
         await _broadcast({"type": "alert", "alert": alert})
+
+    # Screen first, then permanent record (see "saving live alerts" above).
+    _save_alerts(fresh)
 
     await _broadcast({"type": "stats", "events_seen": WINDOW.total_seen})
 
@@ -631,12 +689,19 @@ async def ws_live(websocket: WebSocket) -> None:
                         _clients.remove(websocket)   # stop alerts first
                     await _close_expired(websocket)
                     return
-                timeout = min(3600.0, remaining)
+                timeout = min(ACCOUNT_RECHECK_SECONDS, remaining)
             else:
-                timeout = 3600.0
+                timeout = ACCOUNT_RECHECK_SECONDS
             try:
                 await asyncio.wait_for(websocket.receive_text(), timeout=timeout)
             except asyncio.TimeoutError:
+                # Every minute: is the account still allowed? An admin may
+                # have disabled it or reset its password since it connected.
+                if _user_from_token(str(token)) is None:
+                    if websocket in _clients:
+                        _clients.remove(websocket)
+                    await _close_expired(websocket)
+                    return
                 continue   # loop back: either the token expired, or keep waiting
     except (WebSocketDisconnect, Exception):
         pass
@@ -647,10 +712,33 @@ async def ws_live(websocket: WebSocket) -> None:
 
 @router.post("/ingest/reset", dependencies=[Depends(require_ingest_key)])
 async def ingest_reset() -> Dict[str, str]:
-    """Clear the window between demo runs."""
+    """Clear the window between demo runs (machine-to-machine, API-key auth)."""
     global WINDOW
     WINDOW = RollingWindow()
     _last_fired.clear()
     _hit_counts.clear()
     _recent_alerts.clear()
     return {"status": "reset"}
+
+
+@router.post("/live/clear")
+async def live_clear(current_user: models.User = Depends(auth.get_current_user)) -> Dict[str, str]:
+    """Clear the LIVE FEED for a signed-in user, so a demonstration can start
+    from an empty screen.
+
+    This empties the rolling window, the recent-alert history that is replayed
+    to a page when it (re)connects, and the de-duplication state. Because the
+    history is cleared on the server, the feed stays empty after a page refresh,
+    which the browser-only "Clear" button could not do on its own.
+
+    It deliberately does NOT delete anything from the database or the
+    tamper-evident ledger: the permanent record of past alerts is untouched.
+    This only clears what the live page shows going forward.
+    """
+    global WINDOW
+    WINDOW = RollingWindow()
+    _last_fired.clear()
+    _hit_counts.clear()
+    _recent_alerts.clear()
+    await _broadcast({"type": "cleared"})
+    return {"status": "cleared"}

@@ -7,6 +7,10 @@ COPY package.json package-lock.json* ./
 RUN npm ci || npm install
 
 COPY . .
+# The API address is baked into the browser code at build time.
+# docker-compose passes it in; the default keeps the old behaviour.
+ARG NEXT_PUBLIC_API_URL=http://localhost:8000
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 RUN npm run build
 
 # Stage 2 - keep only what is needed to run it
